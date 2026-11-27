@@ -33,7 +33,18 @@
 # =============================================================================
 
 # Largest value a metric can take, used to cap the curve's ceiling.
-metric_maximum <- function(metric) {
+metric_maximum <- function(metric, negated = FALSE) {
+  # Metrics searched on the negated scale (smaller is better): the negative of
+  # their smallest possible value.
+  if (negated) {
+    return(switch(
+      metric %||% "",
+      brier_score = 0,
+      ibs = 0,
+      calibration_in_the_large = 0,
+      Inf
+    ))
+  }
   switch(
     metric %||% "",
     auc = 1,
@@ -174,7 +185,10 @@ calculate_curve <- function(
   # replicates of the verification the difference is small.
   crit_fit <- criterion_function(mean_or_assurance, type = 8L)
   target <- target_performance
-  a_max <- metric_maximum(attr(metric_function, "metric", exact = TRUE))
+  a_max <- metric_maximum(
+    attr(metric_function, "metric", exact = TRUE),
+    negated = isTRUE(attr(metric_function, "negated", exact = TRUE))
+  )
   user_bounds <- !is.null(min_sample_size) && !is.null(max_sample_size)
 
   start <- compute_start_sample_sizes(
@@ -437,12 +451,15 @@ calculate_curve <- function(
   # (used internally for calibration-slope targets of penalised and ML
   # models), which is shown as the distance of the calibration slope from 1.
   is_csse <- identical(attr(metric_function, "metric", exact = TRUE), "csse")
+  is_negated <- isTRUE(attr(metric_function, "negated", exact = TRUE))
   fmt_perf <- function(v) {
     if (is_csse) {
       sprintf(
         "a calibration slope within %s of 1",
         format(signif(sqrt(max(0, -v)), 3))
       )
+    } else if (is_negated) {
+      format(signif(-v, 4))
     } else {
       format(signif(v, 4))
     }

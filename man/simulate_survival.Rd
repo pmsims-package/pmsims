@@ -54,8 +54,10 @@ survival forest), or \code{"xgboost"} (gradient boosting with a Cox objective).}
 \item{metric}{Character string naming the performance metric used to assess
 the sample size; defaults to \code{"calibration_slope"}. Metric identifiers use
 one canonical form throughout the package: \code{"calibration_slope"},
-\code{"auc"}, \code{"r2"}, \code{"cindex"} and \code{"csse"}. Metrics where smaller is better,
-such as \code{"calibration_in_the_large"}, cannot be used as search targets.
+\code{"auc"}, \code{"r2"}, \code{"cindex"} and \code{"csse"}. For metrics where smaller is
+better, \code{"brier_score"} and \code{"calibration_in_the_large"} (the absolute
+value of the calibration intercept), the sample size is the smallest at
+which the metric is at or below \code{target_performance}.
 
 \code{"calibration_slope"} is the slope from regressing the observed outcome on
 the model's linear predictor in held-out data; 1 indicates perfect

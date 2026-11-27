@@ -252,7 +252,7 @@ build_pmsims_items <- function(x, verbose = FALSE) {
       (metric_label %||% "Performance"),
       identifier(metric),
       " ",
-      pmsims_metric_operator(metric, target),
+      pmsims_metric_operator(metric, target, x$higher_is_better),
       " ",
       pmsims_fmt_num(target, 3)
     )
@@ -263,7 +263,9 @@ build_pmsims_items <- function(x, verbose = FALSE) {
     pmsims_compact(
       pmsims_field(
         "Model",
-        if (verbose) {
+        if (identical(x$components[["model"]], "custom")) {
+          pmsims_custom_label(model)
+        } else if (verbose) {
           paste0(pmsims_model_label(model, outcome), identifier(model))
         } else {
           pmsims_model_label(model, outcome)
@@ -346,7 +348,7 @@ build_pmsims_items <- function(x, verbose = FALSE) {
   target_note <- if (pmsims_is_present(target)) {
     sprintf(
       "(target %s %s)",
-      pmsims_metric_operator(metric, target),
+      pmsims_metric_operator(metric, target, x$higher_is_better),
       pmsims_fmt_num(target, 3)
     )
   }

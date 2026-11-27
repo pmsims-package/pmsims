@@ -548,20 +548,28 @@ compute_start_sample_sizes <- function(
   }
   default_start_value <- max(10L, 10L * npar)
 
-  # 2. Inspect data_function formals to infer outcome type
+  # 2. The outcome type: from the generator formals (built-in generators), or
+  # the "outcome" attribute simulate_custom() records on custom ones.
   formals_list <- formals(data_function)
   args_names <- names(formals_list)
+  outcome <- if ("censoring_rate" %in% args_names) {
+    "survival"
+  } else if ("baseline_prob" %in% args_names) {
+    "binary"
+  } else {
+    attr(data_function, "outcome", exact = TRUE) %||% "unknown"
+  }
 
-  metric_used <- attr(metric_function, "metric")
+  default_start <- list(
+    npar = npar,
+    metric_used = attr(metric_function, "metric", exact = TRUE),
+    start_min_sample_size = default_start_value,
+    start_max_sample_size = NA
+  )
+  metric_used <- attr(metric_function, "metric", exact = TRUE)
   if (is.null(metric_used)) {
-    return(
-      list(
-        npar = npar,
-        metric_used = NULL,
-        start_min_sample_size = default_start_value,
-        start_max_sample_size = NA
-      )
-    )
+    default_start$metric_used <- NULL
+    return(default_start)
   }
 
   if (metric_used == "csse") {
@@ -569,12 +577,54 @@ compute_start_sample_sizes <- function(
     target_performance <- 1 - sqrt(abs(target_performance))
   }
 
-  # Survival outcome
-  if ("censoring_rate" %in% args_names) {
-    censoring_rate <- eval(
-      formals_list[["censoring_rate"]],
-      environment(data_function)
+  # The heuristics below cover these metrics only; others (including metrics
+  # searched on the negated scale) start from the generic value.
+  heuristic_metrics <- list(
+    survival = c("cindex", "calibration_slope"),
+    binary = c("auc", "calibration_slope"),
+    continuous = c("calibration_slope", "r2")
+  )
+  if (
+    isTRUE(attr(metric_function, "negated", exact = TRUE)) ||
+      !metric_used %in% heuristic_metrics[[outcome]]
+  ) {
+    return(default_start)
+  }
+  # Without the anticipated discrimination, the calibration-slope rules for
+  # binary and survival outcomes have nothing to work from.
+  if (
+    metric_used == "calibration_slope" &&
+      outcome %in% c("binary", "survival") &&
+      !(is.numeric(c_statistic) &&
+        length(c_statistic) == 1L &&
+        is.finite(c_statistic))
+  ) {
+    return(default_start)
+  }
+
+  # Custom generators: the event rate or prevalence of a probe sample.
+  probe_rate <- function(column) {
+    tryCatch(
+      {
+        d <- with_rng_restored(data_function(2000L))
+        mean(as.numeric(d[, column]), na.rm = TRUE)
+      },
+      error = function(e) NA_real_
     )
+  }
+
+  # Survival outcome
+  if (outcome == "survival") {
+    censoring_rate <- if ("censoring_rate" %in% args_names) {
+      eval(formals_list[["censoring_rate"]], environment(data_function))
+    } else {
+      1 - probe_rate("event")
+    }
+    if (
+      !is.finite(censoring_rate) || censoring_rate <= 0 || censoring_rate >= 1
+    ) {
+      return(default_start)
+    }
 
     if (metric_used == "cindex") {
       prev_min_sample_size <- get_min_sample_size(
@@ -601,11 +651,21 @@ compute_start_sample_sizes <- function(
     }
 
     # Binary outcome
-  } else if ("baseline_prob" %in% args_names) {
-    baseline_prob <- eval(
-      formals_list[["baseline_prob"]],
-      envir = environment(data_function)
-    )
+  } else if (outcome == "binary") {
+    if ("baseline_prob" %in% args_names) {
+      baseline_prob <- eval(
+        formals_list[["baseline_prob"]],
+        envir = environment(data_function)
+      )
+    } else {
+      # A probed prevalence of 0 or 1 gives no heuristic, rather than an error.
+      baseline_prob <- probe_rate("y")
+      if (
+        !is.finite(baseline_prob) || baseline_prob <= 0 || baseline_prob >= 1
+      ) {
+        return(default_start)
+      }
+    }
 
     # Validate baseline_prob
     if (

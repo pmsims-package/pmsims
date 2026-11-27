@@ -338,8 +338,10 @@ resolve_n_reps_total <- function(
 #' @param metric Character string naming the performance metric used to assess
 #'   the sample size; defaults to `"calibration_slope"`. Metric identifiers use
 #'   one canonical form throughout the package: `"calibration_slope"`,
-#'   `"auc"`, `"r2"`, `"cindex"` and `"csse"`. Metrics where smaller is better,
-#'   such as `"calibration_in_the_large"`, cannot be used as search targets.
+#'   `"auc"`, `"r2"`, `"cindex"` and `"csse"`. For metrics where smaller is
+#'   better, `"brier_score"` and `"calibration_in_the_large"` (the absolute
+#'   value of the calibration intercept), the sample size is the smallest at
+#'   which the metric is at or below `target_performance`.
 #'
 #'   `"calibration_slope"` is the slope from regressing the observed outcome on
 #'   the model's linear predictor in held-out data; 1 indicates perfect
@@ -439,9 +441,18 @@ simulate_binary <- function(
   # Machine learning models search on the CSSE scale internally; see
   # R/csse_internal.R.
   csse_plan <- plan_internal_csse(metric, model, target_performance)
-  validate_complexity(complexity, signal_parameters)
-  validate_outcome_prevalence(outcome_prevalence)
-  dc <- resolve_data_control(data_control, complexity)
+  # Tune the data-generating function (shared with pmsims_data()).
+  built <- build_data_generator(
+    outcome = "binary",
+    signal_parameters = signal_parameters,
+    noise_parameters = noise_parameters,
+    complexity = complexity,
+    data_control = data_control,
+    outcome_prevalence = outcome_prevalence,
+    maximum_achievable_cstatistic = maximum_achievable_cstatistic
+  )
+  dc <- built$dc
+  data_function <- built$data_function
 
   # Shared budget rule; see resolve_n_reps_total(). Applied after validation so
   # that bad inputs are still reported by the checks above, and before the
@@ -454,45 +465,12 @@ simulate_binary <- function(
     auto = auto_n_reps_total
   )
 
-  candidate_features <- signal_parameters + noise_parameters
-  proportion_noise_features <- noise_parameters / candidate_features
-
-  # Tune the data-generating function under the SAME data configuration.
-  tune_param <- call_tuner(
-    binary_tuning,
-    required = list(
-      target_prevalence = outcome_prevalence,
-      target_performance = maximum_achievable_cstatistic,
-      candidate_features = candidate_features,
-      proportion_noise_features = proportion_noise_features,
-      .complexity = complexity
-    ),
-    dc = dc
-  )
-
-  data_spec <- list(
-    type = "binary",
-    args = make_data_args(
-      signal_parameters,
-      noise_parameters,
-      complexity,
-      dc,
-      extra = list(
-        mu_lp = get_param(tune_param, "mu_lp"),
-        beta_signal = get_param(tune_param, "beta_signal"),
-        baseline_prob = outcome_prevalence
-      )
-    )
-  )
-
-  data_function <- default_data_generators(data_spec)
-  outcome_type <- attr(data_function, "outcome")
-  model_function <- default_model_generators(outcome_type, model)
+  model_function <- pmsims_model(model, "binary")
 
   simulate_custom_args <- utils::modifyList(
     list(
       metric_function = describe_as_calibration_slope(
-        default_metric_generator(csse_plan$metric, data_function),
+        pmsims_metric(csse_plan$metric, "binary"),
         csse_plan
       ),
       target_performance = csse_plan$target_performance,
@@ -622,8 +600,17 @@ simulate_continuous <- function(
   # Machine learning models search on the CSSE scale internally; see
   # R/csse_internal.R.
   csse_plan <- plan_internal_csse(metric, model, target_performance)
-  validate_complexity(complexity, signal_parameters)
-  dc <- resolve_data_control(data_control, complexity)
+  # Tune the data-generating function (shared with pmsims_data()).
+  built <- build_data_generator(
+    outcome = "continuous",
+    signal_parameters = signal_parameters,
+    noise_parameters = noise_parameters,
+    complexity = complexity,
+    data_control = data_control,
+    maximum_achievable_rsquared = maximum_achievable_rsquared
+  )
+  dc <- built$dc
+  data_function <- built$data_function
 
   # Shared budget rule; see resolve_n_reps_total(). Applied after validation so
   # that bad inputs are still reported by the checks above, and before the
@@ -636,40 +623,12 @@ simulate_continuous <- function(
     auto = auto_n_reps_total
   )
 
-  candidate_features <- signal_parameters + noise_parameters
-  proportion_noise_features <- noise_parameters / candidate_features
-
-  # Tune the data-generating function under the SAME data configuration.
-  tune_param <- call_tuner(
-    continuous_tuning,
-    required = list(
-      r2 = maximum_achievable_rsquared,
-      candidate_features = candidate_features,
-      proportion_noise_features = proportion_noise_features,
-      .complexity = complexity
-    ),
-    dc = dc
-  )
-
-  data_spec <- list(
-    type = "continuous",
-    args = make_data_args(
-      signal_parameters,
-      noise_parameters,
-      complexity,
-      dc,
-      extra = list(beta_signal = get_param(tune_param, "beta_signal"))
-    )
-  )
-
-  data_function <- default_data_generators(data_spec)
-  outcome_type <- attr(data_function, "outcome")
-  model_function <- default_model_generators(outcome_type, model)
+  model_function <- pmsims_model(model, "continuous")
 
   simulate_custom_args <- utils::modifyList(
     list(
       metric_function = describe_as_calibration_slope(
-        default_metric_generator(csse_plan$metric, data_function),
+        pmsims_metric(csse_plan$metric, "continuous"),
         csse_plan
       ),
       target_performance = csse_plan$target_performance,
@@ -808,8 +767,19 @@ simulate_survival <- function(
   # Machine learning models search on the CSSE scale internally; see
   # R/csse_internal.R.
   csse_plan <- plan_internal_csse(metric, model, target_performance)
-  validate_complexity(complexity, signal_parameters)
-  dc <- resolve_data_control(data_control, complexity)
+  # Tune the data-generating function (shared with pmsims_data()).
+  built <- build_data_generator(
+    outcome = "survival",
+    signal_parameters = signal_parameters,
+    noise_parameters = noise_parameters,
+    complexity = complexity,
+    data_control = data_control,
+    maximum_achievable_cindex = maximum_achievable_cindex,
+    censoring_rate = censoring_rate,
+    baseline_hazard = baseline_hazard
+  )
+  dc <- built$dc
+  data_function <- built$data_function
 
   # Shared budget rule; see resolve_n_reps_total(). Applied after validation so
   # that bad inputs are still reported by the checks above, and before the
@@ -822,45 +792,12 @@ simulate_survival <- function(
     auto = auto_n_reps_total
   )
 
-  candidate_features <- signal_parameters + noise_parameters
-  proportion_noise_features <- noise_parameters / candidate_features
-
-  # Tune the data-generating function under the SAME data configuration.
-  tune_param <- call_tuner(
-    survival_tuning,
-    required = list(
-      target_prevalence = 1 - censoring_rate,
-      target_performance = maximum_achievable_cindex,
-      candidate_features = candidate_features,
-      proportion_noise_features = proportion_noise_features,
-      .complexity = complexity
-    ),
-    dc = dc
-  )
-
-  data_spec <- list(
-    type = "survival",
-    args = make_data_args(
-      signal_parameters,
-      noise_parameters,
-      complexity,
-      dc,
-      extra = list(
-        baseline_hazard = baseline_hazard,
-        beta_signal = get_param(tune_param, "beta_signal"),
-        censoring_rate = censoring_rate
-      )
-    )
-  )
-
-  data_function <- default_data_generators(data_spec)
-  outcome_type <- attr(data_function, "outcome")
-  model_function <- default_model_generators(outcome_type, model)
+  model_function <- pmsims_model(model, "survival")
 
   simulate_custom_args <- utils::modifyList(
     list(
       metric_function = describe_as_calibration_slope(
-        default_metric_generator(csse_plan$metric, data_function),
+        pmsims_metric(csse_plan$metric, "survival"),
         csse_plan
       ),
       target_performance = csse_plan$target_performance,

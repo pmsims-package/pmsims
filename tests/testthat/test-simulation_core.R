@@ -116,17 +116,30 @@ test_that("the evaluator counts failures and warnings instead of hiding them", {
   expect_identical(f$first_error, "fit failed")
 })
 
-test_that("metrics where smaller is better are rejected", {
-  expect_error(
-    check_metric_direction("calibration_in_the_large"),
-    "better when smaller"
-  )
-  expect_error(check_metric_direction("brier_score"), "better when smaller")
-  expect_silent(check_metric_direction("brier_score_scaled"))
-  expect_error(
-    validate_metric_constraints("calibration_in_the_large", 0.02),
-    "better when smaller"
-  )
+test_that("metric direction comes from the attribute, else the metric name", {
+  m <- function(test_data, fit, model) 1
+  expect_true(metric_higher_is_better(m))
+  attr(m, "metric") <- "brier_score"
+  expect_false(metric_higher_is_better(m))
+  attr(m, "metric") <- "brier_score_scaled"
+  expect_true(metric_higher_is_better(m))
+  attr(m, "metric") <- "calibration_in_the_large"
+  expect_false(metric_higher_is_better(m))
+  attr(m, "higher_is_better") <- TRUE
+  expect_true(metric_higher_is_better(m))
+  attr(m, "higher_is_better") <- "no"
+  expect_error(metric_higher_is_better(m), "TRUE or FALSE")
+  expect_silent(validate_metric_constraints("calibration_in_the_large", 0.02))
+})
+
+test_that("negate_metric negates values and describes them unnegated", {
+  m <- function(test_data, fit, model) 0.2
+  attr(m, "metric") <- "brier_score"
+  n <- negate_metric(m)
+  expect_identical(n(NULL, NULL, NULL), -0.2)
+  expect_identical(attr(n, "metric"), "brier_score")
+  expect_true(attr(n, "negated"))
+  expect_identical(attr(n, "describe")(-0.2), "0.2")
 })
 
 test_that("pmsims_threads is at least one and honours the option", {
