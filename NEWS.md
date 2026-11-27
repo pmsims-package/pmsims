@@ -41,6 +41,16 @@
   `"test_data_function"` attribute.
 - The `simulate_custom` article is rewritten around these.
 
+## Printed results
+
+- `print()` now shows the interval for the minimum sample size from the
+  learning curve, as the plot does, and the number of replicates whose model
+  failed to fit or score, with the value they were given and the first error.
+- Results of `simulate_custom()` describe the data: a dataset's size and
+  synthetic population, a custom generator's predictor count, or a built-in
+  generator's settings, as the wrappers show them. Custom components are named
+  after the variables they were passed as, e.g. "Custom (elastic_net)".
+
 ## Metrics where smaller is better
 
 - Metrics where smaller is better can now be search targets: the sample size

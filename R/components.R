@@ -400,7 +400,8 @@ build_data_generator <- function(
     complexity = complexity,
     data_control = dc,
     outcome_prevalence = outcome_prevalence,
-    censoring_rate = censoring_rate
+    censoring_rate = censoring_rate,
+    baseline_hazard = if (outcome == "survival") baseline_hazard
   )
   list(data_function = as_component(f, "data"), dc = dc)
 }
@@ -812,4 +813,76 @@ resolve_components <- function(
     outcome = outcome,
     builtin = builtin
   )
+}
+
+# The name a component was passed under, when it was passed as a variable
+# (`model_function = elastic_net`), for printed results. NA otherwise.
+component_call_name <- function(expr) {
+  if (is.symbol(expr)) as.character(expr) else NA_character_
+}
+
+# Describe the data generator on the result, for print(): the settings of a
+# built-in generator (as the wrappers record them), or the source and
+# predictor count of a dataset or custom generator.
+describe_data_source <- function(result, data_function, builtin_data) {
+  if (identical(attr(data_function, "source", exact = TRUE), "synthpop")) {
+    s <- attr(data_function, "settings", exact = TRUE)
+    result$data_source <- list(
+      type = "dataset",
+      rows_used = s$rows_used,
+      source_rows = s$source_rows,
+      predictors = length(s$predictors),
+      pool_size = attr(data_function, "pool_size", exact = TRUE)
+    )
+  } else if (isTRUE(builtin_data)) {
+    s <- attr(data_function, "settings", exact = TRUE)
+    dc <- s$data_control
+    large_sample <- attr(
+      data_function,
+      "maximum_achievable_performance",
+      exact = TRUE
+    )
+    outcome <- attr(data_function, "outcome", exact = TRUE)
+    fields <- list(
+      signal_parameters = s$signal_parameters,
+      noise_parameters = s$noise_parameters,
+      complexity = s$complexity,
+      nonlinear_strength = dc$effective_nonlinear_strength,
+      correlation = dc$correlation,
+      predictor_distribution = dc$effective_distribution,
+      predictor_type = dc$predictor_type,
+      binary_predictor_prevalence = dc$binary_prevalence,
+      outcome_prevalence = s$outcome_prevalence,
+      censoring_rate = s$censoring_rate,
+      baseline_hazard = s$baseline_hazard
+    )
+    large_sample_field <- switch(
+      outcome %||% "",
+      binary = "maximum_achievable_cstatistic",
+      continuous = "maximum_achievable_rsquared",
+      survival = "maximum_achievable_cindex",
+      NULL
+    )
+    if (!is.null(large_sample_field)) {
+      fields[[large_sample_field]] <- large_sample
+    }
+    # The wrappers set these fields themselves afterwards; fill only gaps.
+    for (nm in names(fields)) {
+      if (is.null(result[[nm]]) && !is.null(fields[[nm]])) {
+        result[[nm]] <- fields[[nm]]
+      }
+    }
+    result$data_source <- list(type = "built-in")
+  } else {
+    # A small sample, with the RNG restored, gives the predictor count.
+    sample <- probe_data(data_function, 20L)
+    cols <- if (is.data.frame(sample) || is.matrix(sample)) colnames(sample)
+    result$data_source <- list(
+      type = "custom",
+      predictors = if (length(cols)) {
+        sum(!cols %in% c("y", "time", "event"))
+      }
+    )
+  }
+  result
 }
