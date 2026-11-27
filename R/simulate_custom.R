@@ -5,20 +5,27 @@
 #' `simulate_custom()` is the low-level interface in `pmsims`: users supply a
 #' data-generating function, a model-fitting function, and a metric function,
 #' and the chosen search engine estimates the smallest \eqn{n} meeting the
-#' selected performance criterion.
+#' selected performance criterion. Any of the three can instead be one of the
+#' built-in components used by [simulate_binary()], [simulate_continuous()]
+#' and [simulate_survival()] (see [pmsims_data()], [pmsims_model()] and
+#' [pmsims_metric()]), so that, for example, a custom model can be assessed
+#' with built-in data and metrics.
 #'
 #' @param data_function Function taking a single argument, `n`, giving the
 #'   training sample size, and returning a dataset that can be passed to
-#'   `model_function`.
+#'   `model_function`, or a built-in generator from [pmsims_data()].
 #' @param model_function Function that fits a model to the dataset returned by
 #'   `data_function`. It must take the generated dataset as its only argument
-#'   and return a fitted model object.
+#'   and return a fitted model object. Alternatively, the name of a built-in
+#'   model (`"glm"`, `"lm"`, `"coxph"`, `"lasso"`, `"ridge"`, `"rf"`,
+#'   `"xgboost"`), a shorthand for [pmsims_model()].
 #' @param metric_function Function that evaluates predictive performance on test
 #'   data. It must take three positional arguments in the order
 #'   `(test_data, fitted_model, model_name)` and return a single numeric value.
-#'   Optionally, users may set `attr(metric_function, "value_on_error")` to a
-#'   single numeric fallback value to be returned if model fitting or metric
-#'   evaluation fails during a simulation run.
+#'   Alternatively, the name of a built-in metric (such as `"auc"` or
+#'   `"calibration_slope"`), a shorthand for [pmsims_metric()]. See the
+#'   "Component attributes" section for the optional attributes a custom
+#'   metric can carry.
 #' @param target_performance Numeric target value for the chosen performance
 #'   metric. The search aims to find the smallest sample size \eqn{n} for which
 #'   the selected criterion is met relative to this threshold.
@@ -66,6 +73,11 @@
 #'   curve after each batch of replicates so the search can be watched as it
 #'   runs (interactive sessions with a graphics device only; it does not
 #'   change the results).
+#' @param outcome Optional outcome type, `"binary"`, `"continuous"` or
+#'   `"survival"`. Built-in models and metrics need it; if it is not given,
+#'   it is taken from the components (built-in components carry it) or
+#'   inferred from the columns of the data: `time` and `event` mean survival,
+#'   and a column `y` is binary if coded 0/1 and continuous otherwise.
 #' @param ... Additional arguments passed to the selected search engine.
 #'
 #' @return An object of class `"pmsims"` containing the estimated minimum
@@ -113,13 +125,65 @@
 #' for skewed metrics such as CSSE: passing it does not show that the target
 #' is met.
 #'
+#' @section Mixing built-in and custom components:
+#' Built-in models and metrics expect a data frame with outcome column `y`
+#' (coded 0/1 for binary outcomes) or `time` and `event` (survival), and treat
+#' every other column as a predictor; the penalised and tree-based models need
+#' numeric predictors. Custom data used with them is checked against this
+#' before the search starts.
+#'
+#' A built-in metric scores a custom model from its predictions on the test
+#' data: by default those of [stats::predict()] (with `type = "response"` for
+#' binary outcomes and `type = "lp"` for survival), or those of a function
+#' stored as `attr(model_function, "predict")`, called as
+#' `predict(fit, newdata)`. Predictions must be the probability that `y = 1`
+#' (binary), the predicted mean (continuous), or the linear predictor on the
+#' log-hazard scale (survival). A custom metric can score a built-in model
+#' with [pmsims_predict()].
+#'
+#' With a built-in penalised or tree-based model and the built-in
+#' calibration slope, the search runs on the calibration slope squared error
+#' scale, as in [simulate_binary()], and the result is reported as a
+#' calibration slope.
+#'
+#' @section Component attributes:
+#' Custom components may carry these optional attributes, set with
+#' `attr(f, name) <- value`. Built-in components set them already.
+#' \describe{
+#'   \item{`attr(metric_function, "metric")`}{Name of the metric. Names pmsims
+#'     knows (`"auc"`, `"cindex"`, `"r2"`, `"calibration_slope"`,
+#'     `"brier_score"`, ...) give metric-specific starting values for the
+#'     search, a ceiling for the learning curve (1 for AUC), a fallback value
+#'     for failed replicates, and labels in printed results.}
+#'   \item{`attr(metric_function, "higher_is_better")`}{`TRUE` (the default)
+#'     or `FALSE`. With `FALSE`, the sample size is the smallest at which the
+#'     metric is at or *below* `target_performance`, and the assurance
+#'     criterion uses the 80th percentile. Metrics named `"brier_score"`,
+#'     `"calibration_in_the_large"` or `"ibs"` default to `FALSE`.}
+#'   \item{`attr(metric_function, "value_on_error")`}{Value recorded when a
+#'     replicate fails to fit or score, or returns a value that is not a single
+#'     finite number. Defaults to a metric-specific value for known names
+#'     (e.g. 0.5 for AUC), and 0.5 otherwise. Failed replicates are counted,
+#'     and the search stops if half or more fail.}
+#'   \item{`attr(model_function, "model")`}{Name of the model, passed to the
+#'     metric as its third argument. Names of built-in models (`"glm"`,
+#'     `"rf"`, ...) also lower the default `max_n` for random forests and
+#'     xgboost.}
+#'   \item{`attr(model_function, "predict")`}{Function `(fit, newdata)`
+#'     returning predictions, used when a built-in metric scores this custom
+#'     model (see above).}
+#'   \item{`attr(data_function, "outcome")`}{Outcome type, as the `outcome`
+#'     argument.}
+#' }
+#'
 #' @section Random numbers:
 #' Each simulation replicate runs on its own random-number stream, derived from
 #' a single draw from the session's RNG. Results are therefore reproducible
 #' with [set.seed()], and a replicate's data do not depend on how many random
 #' numbers other parts of the search consumed.
 #'
-#' @seealso [simulate_binary()], [simulate_continuous()], [simulate_survival()]
+#' @seealso [simulate_binary()], [simulate_continuous()], [simulate_survival()],
+#'   [pmsims_data()], [pmsims_model()], [pmsims_metric()]
 #'
 #' @examples
 #' # Three independent predictors with a population R-squared of 0.5.
@@ -159,6 +223,26 @@
 #' est
 #' est$min_n
 #' plot(est)
+#'
+#' # A custom model, scored by the built-in AUC on built-in data.
+#' gen <- pmsims_data(
+#'   "binary",
+#'   signal_parameters = 5,
+#'   outcome_prevalence = 0.3,
+#'   maximum_achievable_cstatistic = 0.8
+#' )
+#' probit <- function(d) stats::glm(y ~ ., data = d, family = binomial("probit"))
+#' est_probit <- simulate_custom(
+#'   data_function = gen,
+#'   model_function = probit,
+#'   metric_function = "auc",
+#'   target_performance = 0.77,
+#'   mean_or_assurance = "mean",
+#'   n_reps_total = 400,
+#'   test_n = 10000,
+#'   progress = FALSE
+#' )
+#' est_probit$min_n
 #' }
 #' @export
 simulate_custom <- function(
@@ -180,14 +264,30 @@ simulate_custom <- function(
   max_n = NULL,
   cores = 1L,
   live_plot = FALSE,
+  outcome = NULL,
   ...
 ) {
   # Evaluate four initial sample sizes after establishing the search bounds.
   n_init <- 4
   se_final <- NULL # Reserved for internal engine use.
 
-  if (is.null(data_function)) {
-    stop("data_function missing")
+  # Built-in components by name, the outcome type, and checks that the
+  # components fit together (see R/components.R).
+  components <- resolve_components(
+    data_function = data_function,
+    model_function = model_function,
+    metric_function = metric_function,
+    outcome = outcome
+  )
+  data_function <- components$data_function
+  model_function <- components$model_function
+  metric_function <- components$metric_function
+  if (is.null(c_statistic)) {
+    c_statistic <- attr(
+      data_function,
+      "maximum_achievable_performance",
+      exact = TRUE
+    )
   }
 
   if (is.null(n_reps_total)) {
@@ -223,13 +323,49 @@ simulate_custom <- function(
     stop("mean_or_assurance must be either 'mean' or 'assurance'")
   }
 
-  check_metric_direction(attr(metric_function, "metric", exact = TRUE))
+  if (
+    !is.numeric(target_performance) ||
+      length(target_performance) != 1L ||
+      !is.finite(target_performance)
+  ) {
+    cli::cli_abort("{.arg target_performance} must be a single number.")
+  }
   if (is.null(max_n)) {
     max_n <- default_max_n(attr(model_function, "model", exact = TRUE))
   }
 
+  # A calibration-slope target for a built-in penalised or tree-based model is
+  # searched on the CSSE scale, as in the wrappers (see R/csse_internal.R).
+  csse_plan <- plan_internal_csse(
+    metric = if (components$builtin[["metric"]]) {
+      attr(metric_function, "metric", exact = TRUE)
+    },
+    model = if (components$builtin[["model"]]) {
+      attr(model_function, "model", exact = TRUE)
+    },
+    target_performance = target_performance
+  )
+  if (csse_plan$active) {
+    metric_function <- describe_as_calibration_slope(
+      pmsims_metric("csse", components$outcome),
+      csse_plan
+    )
+    target_performance <- csse_plan$target_performance
+  }
+
   # Choose the metric-specific fallback used when a simulation fails.
   value_on_error <- resolve_value_on_error(metric_function)
+
+  # The engines assume larger is better. A metric where smaller is better is
+  # searched on the negated scale and the result translated back below.
+  higher_is_better <- metric_higher_is_better(metric_function)
+  user_metric_function <- metric_function
+  user_target_performance <- target_performance
+  if (!higher_is_better) {
+    metric_function <- negate_metric(metric_function)
+    target_performance <- -target_performance
+    value_on_error <- -value_on_error
+  }
   time_1 <- Sys.time()
 
   # One evaluator, on keyed random streams, for every stage of the search
@@ -394,7 +530,7 @@ simulate_custom <- function(
   time_2 <- Sys.time()
 
   results_list <- list(
-    outcome = attr(data_function, "outcome"),
+    outcome = components$outcome,
     min_n = check$min_n,
     perf_n = check$perf_n,
     status = check$status,
@@ -408,9 +544,11 @@ simulate_custom <- function(
     train_size = rownames(output$results),
     data_function = data_function,
     model_function = model_function,
-    metric_function = metric_function,
+    metric_function = user_metric_function,
     model = attr(model_function, "model", exact = TRUE),
-    metric = attr(metric_function, "metric", exact = TRUE),
+    metric = attr(user_metric_function, "metric", exact = TRUE),
+    components = ifelse(components$builtin, "built-in", "custom"),
+    higher_is_better = higher_is_better,
     c_statistic = c_statistic,
     test_n = test_n,
     min_sample_size = min_sample_size,
@@ -432,8 +570,34 @@ simulate_custom <- function(
   if (!is.null(output$history)) {
     results_list$history <- output$history
   }
+  if (!higher_is_better) {
+    results_list <- restore_negated_scale(results_list, user_target_performance)
+  }
+  results_list <- restore_calibration_slope_scale(results_list, csse_plan)
   attr(results_list, "class") <- "pmsims"
   return(results_list)
+}
+
+#' Translate a result searched on the negated scale back
+#'
+#' A metric where smaller is better is searched as its negative. This puts
+#' `perf_n`, the verification and the target back on the metric's own scale.
+#' The per-replicate results, summaries and learning curve stay on the search
+#' scale, flagged by `negated_scale`, and plot.pmsims() flips them.
+#' @keywords internal
+#' @noRd
+restore_negated_scale <- function(output, target_performance) {
+  if (is.numeric(output$perf_n)) {
+    output$perf_n <- -output$perf_n
+  }
+  v <- output$verification
+  if (is.list(v) && is.numeric(v$performance)) {
+    v$performance <- -v$performance
+    output$verification <- v
+  }
+  output$target_performance <- target_performance
+  output$negated_scale <- TRUE
+  output
 }
 
 # Default largest sample size: lower for random forests and xgboost, where one

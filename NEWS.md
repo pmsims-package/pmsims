@@ -1,3 +1,46 @@
+# pmsims (development version)
+
+## Mixing built-in and custom components
+
+- `simulate_custom()` now accepts built-in components alongside custom ones,
+  so a custom model can be assessed with built-in data and metrics, or a
+  custom metric with built-in data and models (#111).
+  - New exported constructors `pmsims_data()` (the tuned data generator the
+    wrappers use), `pmsims_model()` and `pmsims_metric()`.
+  - Character shorthand: `model_function = "glm"` and
+    `metric_function = "auc"`.
+  - A new `outcome` argument; otherwise the outcome type is taken from the
+    components or inferred from the data columns.
+  - Built-in metrics score a custom model through its
+    `attr(model_function, "predict")` function, or `predict()`.
+    `pmsims_predict()` gives a custom metric the predictions of a built-in
+    model.
+  - Custom data used with built-in models or metrics are checked up front
+    (outcome columns, 0/1 coding, numeric predictors), with errors naming the
+    problem.
+  - With a built-in penalised or tree-based model and the built-in calibration
+    slope, the search runs on the CSSE scale, as in the wrappers.
+- The optional attributes of custom components are documented in one place,
+  in `?simulate_custom` (#99).
+
+## Metrics where smaller is better
+
+- Metrics where smaller is better can now be search targets: the sample size
+  is the smallest at which the metric is at or below the target. This covers
+  the built-in `"brier_score"` and `"calibration_in_the_large"`, and custom
+  metrics with `attr(metric_function, "higher_is_better") <- FALSE`.
+  Previously these were refused. `calibration_in_the_large` for continuous
+  outcomes is now the absolute calibration intercept, as for binary outcomes.
+
+## Custom workflows
+
+- The search's starting values for custom data now use the outcome type and
+  the observed prevalence or event rate. Previously custom binary and survival
+  data were treated as continuous, and a calibration-slope target without
+  `c_statistic` failed in the adaptive start.
+- `simulate_custom()` results record the outcome and which components were
+  built in (`components`), and print a custom model as "Custom".
+
 # pmsims 1.1.1
 
 - On systems where xgboost is built with gcc 16's C++ library (such as CRAN's

@@ -342,3 +342,207 @@ test_that("simulate_custom rejects an invalid number of cores", {
     )
   }
 })
+
+# --- Fully custom workflows ---------------------------------------------------
+# User-written data, model and metric functions with the documented
+# function(n) / function(data) / function(test, fit, model) interfaces.
+
+custom_lm_components <- function() {
+  data_fun <- function(n) {
+    x1 <- stats::rnorm(n)
+    x2 <- stats::rnorm(n)
+    x3 <- stats::rnorm(n)
+    y <- (x1 + x2 + x3) / sqrt(3) + stats::rnorm(n)
+    data.frame(y = y, x1 = x1, x2 = x2, x3 = x3)
+  }
+  model_fun <- function(dat) stats::lm(y ~ ., data = dat)
+  metric_fun <- function(test_data, fit, model) {
+    preds <- stats::predict(fit, newdata = test_data)
+    unname(stats::coef(stats::lm(test_data$y ~ preds))[2])
+  }
+  attr(metric_fun, "metric") <- "calibration_slope"
+  list(data = data_fun, model = model_fun, metric = metric_fun)
+}
+
+run_custom_lm <- function(..., seed = 1) {
+  f <- custom_lm_components()
+  set.seed(seed)
+  suppressMessages(simulate_custom(
+    data_function = f$data,
+    model_function = f$model,
+    metric_function = f$metric,
+    target_performance = 0.9,
+    n_reps_total = 120,
+    n_reps_per = 20,
+    test_n = 2000,
+    verify_reps = 0,
+    progress = FALSE,
+    ...
+  ))
+}
+
+test_that("a custom workflow runs without search bounds on every engine", {
+  skip_on_cran()
+  for (method in c("curve", "bisection", "mlpwr")) {
+    out <- suppressWarnings(run_custom_lm(method = method))
+    expect_s3_class(out, "pmsims")
+    expect_true(is.finite(out$min_n), info = method)
+    expect_gt(out$min_n, 10)
+    expect_lt(out$min_n, 1000)
+    expect_identical(out$outcome, "continuous")
+    expect_identical(
+      out$components,
+      c(data = "custom", model = "custom", metric = "custom")
+    )
+  }
+})
+
+test_that("custom workflows are reproducible and do not depend on cores", {
+  a <- run_custom_lm(seed = 1)
+  b <- run_custom_lm(seed = 1)
+  expect_identical(a$min_n, b$min_n)
+  expect_identical(a$data, b$data)
+  skip_on_os("windows")
+  skip_on_cran()
+  c2 <- run_custom_lm(seed = 1, cores = 2)
+  expect_identical(a$min_n, c2$min_n)
+  expect_identical(a$data, c2$data)
+})
+
+test_that("custom results print, summarise and plot without attributes", {
+  f <- custom_lm_components()
+  metric <- f$metric
+  attr(metric, "metric") <- NULL
+  set.seed(3)
+  out <- suppressMessages(simulate_custom(
+    data_function = f$data,
+    model_function = f$model,
+    metric_function = metric,
+    target_performance = 0.9,
+    n_reps_total = 100,
+    test_n = 1000,
+    verify_reps = 0,
+    progress = FALSE
+  ))
+  text <- capture_pmsims_output(print(out))
+  expect_match(text, "Performance")
+  expect_match(text, "Custom")
+  expect_no_error(capture_pmsims_output(summary(out)))
+  pd <- plot(out, plot = FALSE)
+  expect_true(nrow(pd$observed_data) > 0)
+})
+
+test_that("failing and non-finite replicates count as failures", {
+  f <- custom_lm_components()
+  # Fails below n = 40, and returns NA one time in five above it.
+  flaky_model <- function(dat) {
+    if (nrow(dat) < 40) {
+      stop("too small")
+    }
+    stats::lm(y ~ ., data = dat)
+  }
+  flaky_metric <- function(test_data, fit, model) {
+    if (stats::runif(1) < 0.2) {
+      return(NA_real_)
+    }
+    f$metric(test_data, fit, model)
+  }
+  attr(flaky_metric, "metric") <- "calibration_slope"
+  set.seed(4)
+  out <- suppressWarnings(suppressMessages(simulate_custom(
+    data_function = f$data,
+    model_function = flaky_model,
+    metric_function = flaky_metric,
+    target_performance = 0.9,
+    n_reps_total = 160,
+    test_n = 1000,
+    verify_reps = 0,
+    progress = FALSE
+  )))
+  reps <- out$diagnostics$replicates
+  expect_gt(out$diagnostics$failed_replicates, 0L)
+  expect_true(any(reps$first_error == "too small", na.rm = TRUE))
+  expect_true(all(reps$failed[reps$n < 40] == reps$reps[reps$n < 40]))
+
+  always_fails <- function(dat) stop("cannot fit")
+  set.seed(4)
+  expect_warning(
+    failed <- suppressMessages(simulate_custom(
+      data_function = f$data,
+      model_function = always_fails,
+      metric_function = f$metric,
+      target_performance = 0.9,
+      n_reps_total = 100,
+      test_n = 1000,
+      progress = FALSE
+    )),
+    "cannot fit"
+  )
+  expect_identical(failed$status, "replicates_failed")
+  expect_true(is.na(failed$min_n))
+})
+
+test_that("simulate_custom validates its components and target", {
+  f <- custom_lm_components()
+  expect_error(
+    simulate_custom(NULL, f$model, f$metric, target_performance = 0.9),
+    "data_function"
+  )
+  expect_error(
+    simulate_custom(
+      data.frame(y = 1),
+      f$model,
+      f$metric,
+      target_performance = 0.9
+    ),
+    "must be a function"
+  )
+  expect_error(
+    simulate_custom(f$data, 42, f$metric, target_performance = 0.9),
+    "model_function"
+  )
+  expect_error(
+    simulate_custom(f$data, f$model, f$metric, target_performance = "high"),
+    "single number"
+  )
+})
+
+test_that("start values use the outcome of custom data", {
+  binary_data <- function(n) {
+    x <- stats::rnorm(n)
+    data.frame(y = stats::rbinom(n, 1, stats::plogis(-1 + x)), x = x)
+  }
+  auc <- function(test, fit, model) 0.7
+  attr(auc, "metric") <- "auc"
+  # Untagged custom data have no heuristic: the generic start value.
+  untagged <- compute_start_sample_sizes(
+    binary_data,
+    auc,
+    target_performance = 0.7,
+    mean_or_assurance = "mean"
+  )
+  expect_true(is.na(untagged$start_max_sample_size))
+  # Tagged as binary (as simulate_custom() does), the prevalence is probed
+  # and the binary AUC heuristic applies.
+  attr(binary_data, "outcome") <- "binary"
+  tagged <- compute_start_sample_sizes(
+    binary_data,
+    auc,
+    target_performance = 0.7,
+    mean_or_assurance = "mean"
+  )
+  expect_false(is.na(tagged$start_max_sample_size))
+  # A calibration-slope target without the anticipated C-statistic falls back
+  # to the generic start rather than failing.
+  slope <- auc
+  attr(slope, "metric") <- "calibration_slope"
+  expect_no_error(
+    fallback <- compute_start_sample_sizes(
+      binary_data,
+      slope,
+      target_performance = 0.9,
+      mean_or_assurance = "assurance"
+    )
+  )
+  expect_true(is.na(fallback$start_max_sample_size))
+})

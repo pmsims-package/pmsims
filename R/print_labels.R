@@ -167,7 +167,14 @@ pmsims_metric_label <- function(metric, outcome = NULL) {
 #'   and `"<="` where the console cannot render the mathematical glyphs.
 #' @keywords internal
 #' @noRd
-pmsims_metric_operator <- function(metric, target = NULL) {
+pmsims_metric_operator <- function(
+  metric,
+  target = NULL,
+  higher_is_better = NULL
+) {
+  if (isFALSE(higher_is_better)) {
+    return(cli::symbol$leq)
+  }
   key <- tolower(as.character(metric %||% "")[1])
 
   if (key %in% c("brier", "brier_score", "ibs", "rmse", "mse", "mae")) {
@@ -206,6 +213,15 @@ pmsims_metric_operator <- function(metric, target = NULL) {
 #' @return A single character label, or `NULL` when `model` is absent.
 #' @keywords internal
 #' @noRd
+# A custom model, with its name when it has one.
+pmsims_custom_label <- function(model) {
+  if (pmsims_is_present(model) && !identical(model, "custom")) {
+    sprintf("Custom (%s)", model)
+  } else {
+    "Custom"
+  }
+}
+
 pmsims_model_label <- function(model, outcome = NULL) {
   if (!pmsims_is_present(model)) {
     return(NULL)

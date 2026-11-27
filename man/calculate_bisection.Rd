@@ -29,18 +29,21 @@ calculate_bisection(
 \arguments{
 \item{data_function}{Function taking a single argument, \code{n}, giving the
 training sample size, and returning a dataset that can be passed to
-\code{model_function}.}
+\code{model_function}, or a built-in generator from \code{\link[=pmsims_data]{pmsims_data()}}.}
 
 \item{model_function}{Function that fits a model to the dataset returned by
 \code{data_function}. It must take the generated dataset as its only argument
-and return a fitted model object.}
+and return a fitted model object. Alternatively, the name of a built-in
+model (\code{"glm"}, \code{"lm"}, \code{"coxph"}, \code{"lasso"}, \code{"ridge"}, \code{"rf"},
+\code{"xgboost"}), a shorthand for \code{\link[=pmsims_model]{pmsims_model()}}.}
 
 \item{metric_function}{Function that evaluates predictive performance on test
 data. It must take three positional arguments in the order
 \verb{(test_data, fitted_model, model_name)} and return a single numeric value.
-Optionally, users may set \code{attr(metric_function, "value_on_error")} to a
-single numeric fallback value to be returned if model fitting or metric
-evaluation fails during a simulation run.}
+Alternatively, the name of a built-in metric (such as \code{"auc"} or
+\code{"calibration_slope"}), a shorthand for \code{\link[=pmsims_metric]{pmsims_metric()}}. See the
+"Component attributes" section for the optional attributes a custom
+metric can carry.}
 
 \item{value_on_error}{Numeric fallback returned when a simulation run fails.}
 
