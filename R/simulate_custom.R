@@ -283,6 +283,14 @@ simulate_custom <- function(
   outcome = NULL,
   ...
 ) {
+  # The names the components were passed under, for printed results.
+  # Captured first, before the arguments are reassigned below.
+  component_names <- c(
+    data = component_call_name(substitute(data_function)),
+    model = component_call_name(substitute(model_function)),
+    metric = component_call_name(substitute(metric_function))
+  )
+
   # Evaluate four initial sample sizes after establishing the search bounds.
   n_init <- 4
   se_final <- NULL # Reserved for internal engine use.
@@ -380,6 +388,7 @@ simulate_custom <- function(
 
   # Choose the metric-specific fallback used when a simulation fails.
   value_on_error <- resolve_value_on_error(metric_function)
+  user_value_on_error <- value_on_error
 
   # The engines assume larger is better. A metric where smaller is better is
   # searched on the negated scale and the result translated back below.
@@ -573,6 +582,8 @@ simulate_custom <- function(
     model = attr(model_function, "model", exact = TRUE),
     metric = attr(user_metric_function, "metric", exact = TRUE),
     components = component_sources(components$builtin, data_function),
+    component_names = component_names,
+    value_on_error = user_value_on_error,
     higher_is_better = higher_is_better,
     c_statistic = c_statistic,
     test_n = test_n,
@@ -599,6 +610,11 @@ simulate_custom <- function(
     results_list <- restore_negated_scale(results_list, user_target_performance)
   }
   results_list <- restore_calibration_slope_scale(results_list, csse_plan)
+  results_list <- describe_data_source(
+    results_list,
+    data_function,
+    components$builtin[["data"]]
+  )
   warn_pool_share(results_list, data_function)
   attr(results_list, "class") <- "pmsims"
   return(results_list)

@@ -178,32 +178,48 @@ build_pmsims_items <- function(x, verbose = FALSE) {
     signal_form <- sprintf("%s (complexity %s)", signal_form, complexity)
   }
 
+  # The name a custom component was passed under, if any.
+  component_name <- function(which) {
+    v <- x$component_names[[which]]
+    if (length(v) && !is.na(v[1])) v[1]
+  }
+
   scenario <- pmsims_section(
     "Data-generating scenario",
-    pmsims_compact(
-      pmsims_field("Outcome", pmsims_outcome_label(outcome)),
-      pmsims_field(
-        "Prevalence",
-        pmsims_fmt_num(x$outcome_prevalence %||% x$prevalence, 2)
-      ),
-      pmsims_field("Baseline hazard", pmsims_fmt_signif(x$baseline_hazard, 3)),
-      pmsims_field("Censoring rate", pmsims_fmt_num(x$censoring_rate, 2)),
-      pmsims_field(
-        "Predictors",
-        pmsims_predictor_counts(
-          x$signal_parameters %||% x$parameters,
-          x$noise_parameters
-        )
-      ),
-      pmsims_field(
-        "Predictor distribution",
-        pmsims_distribution_label(predictor_distribution)
-      ),
-      pmsims_field("Predictor type", pmsims_distribution_label(predictor_type)),
-      pmsims_field("Predictor prevalence", predictor_prevalence),
-      pmsims_field("Predictor correlation", pmsims_fmt_num(x$correlation, 2)),
-      pmsims_field("Signal form", signal_form),
-      pmsims_field("Nonlinear strength", nonlinear_strength)
+    c(
+      pmsims_compact(pmsims_field("Outcome", pmsims_outcome_label(outcome))),
+      # A dataset or custom generator: its source and predictor count.
+      pmsims_data_source_fields(x$data_source, component_name("data")),
+      pmsims_compact(
+        pmsims_field(
+          "Prevalence",
+          pmsims_fmt_num(x$outcome_prevalence %||% x$prevalence, 2)
+        ),
+        pmsims_field(
+          "Baseline hazard",
+          pmsims_fmt_signif(x$baseline_hazard, 3)
+        ),
+        pmsims_field("Censoring rate", pmsims_fmt_num(x$censoring_rate, 2)),
+        pmsims_field(
+          "Predictors",
+          pmsims_predictor_counts(
+            x$signal_parameters %||% x$parameters,
+            x$noise_parameters
+          )
+        ),
+        pmsims_field(
+          "Predictor distribution",
+          pmsims_distribution_label(predictor_distribution)
+        ),
+        pmsims_field(
+          "Predictor type",
+          pmsims_distribution_label(predictor_type)
+        ),
+        pmsims_field("Predictor prevalence", predictor_prevalence),
+        pmsims_field("Predictor correlation", pmsims_fmt_num(x$correlation, 2)),
+        pmsims_field("Signal form", signal_form),
+        pmsims_field("Nonlinear strength", nonlinear_strength)
+      )
     )
   )
 
@@ -246,7 +262,10 @@ build_pmsims_items <- function(x, verbose = FALSE) {
     )
   }
 
-  metric_label <- pmsims_metric_label(metric, outcome)
+  metric_label <- pmsims_metric_label(metric, outcome) %||%
+    (if (identical(x$components[["metric"]], "custom")) {
+      component_name("metric")
+    })
   criterion <- if (pmsims_is_present(target)) {
     paste0(
       (metric_label %||% "Performance"),
@@ -264,7 +283,7 @@ build_pmsims_items <- function(x, verbose = FALSE) {
       pmsims_field(
         "Model",
         if (identical(x$components[["model"]], "custom")) {
-          pmsims_custom_label(model)
+          pmsims_custom_label(model, component_name("model"))
         } else if (verbose) {
           paste0(pmsims_model_label(model, outcome), identifier(model))
         } else {
@@ -334,10 +353,13 @@ build_pmsims_items <- function(x, verbose = FALSE) {
   } else {
     "Not found (see status)"
   }
+  # The interval from the learning curve (method = "curve"), as in the plot.
+  interval <- if (has_n) pmsims_fmt_interval(x$diagnostics$curve$n_ci)
   minimum <- pmsims_field(
     "Minimum sample size",
     min_n_text,
-    emphasis = if (has_n) "strong" else "normal"
+    emphasis = if (has_n) "strong" else "normal",
+    note = if (!is.null(interval)) sprintf("(interval %s)", interval)
   )
 
   performance_heading <- if (has_n) {
@@ -395,7 +417,21 @@ build_pmsims_items <- function(x, verbose = FALSE) {
   status_field <- if (!is.null(x$status) && !identical(x$status, "ok")) {
     pmsims_field("Status", gsub("_", " ", x$status), emphasis = "strong")
   }
-  results <- pmsims_compact(minimum, status_field)
+  # Replicates whose model failed to fit or score were given a fallback value.
+  n_failed <- x$diagnostics$failed_replicates
+  n_total <- x$diagnostics$total_replicates
+  any_failed <- is.numeric(n_failed) &&
+    length(n_failed) == 1L &&
+    is.finite(n_failed) &&
+    n_failed > 0
+  failed_field <- if (any_failed) {
+    pmsims_field(
+      "Failed replicates",
+      sprintf("%s of %s", pmsims_fmt_int(n_failed), pmsims_fmt_int(n_total)),
+      emphasis = "strong"
+    )
+  }
+  results <- pmsims_compact(minimum, status_field, failed_field)
   if (length(performance)) {
     results <- c(results, list(pmsims_blank()), performance)
   }
@@ -413,6 +449,28 @@ build_pmsims_items <- function(x, verbose = FALSE) {
   notes <- list()
   if (pmsims_is_present(x$status_message) && !identical(x$status, "ok")) {
     notes <- c(notes, list(pmsims_note(x$status_message)))
+  }
+  if (any_failed) {
+    errors <- x$diagnostics$replicates$first_error
+    errors <- errors[!is.na(errors) & nzchar(errors)]
+    first_error <- if (length(errors)) {
+      e <- gsub("\\s+", " ", errors[[1]])
+      if (nchar(e) > 100) paste0(substr(e, 1, 97), "...") else e
+    }
+    fallback <- if (!derived_from_csse && is.numeric(x$value_on_error)) {
+      sprintf(" the value %s", format(signif(x$value_on_error, 3)))
+    } else {
+      " a fallback value"
+    }
+    notes <- c(
+      notes,
+      list(pmsims_note(paste0(
+        "Replicates whose model failed to fit or score were given",
+        fallback,
+        ".",
+        if (!is.null(first_error)) sprintf(" First error: \"%s\"", first_error)
+      )))
+    )
   }
   notes <- c(
     notes,

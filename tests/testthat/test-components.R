@@ -440,3 +440,135 @@ test_that("custom survival models give a Cox calibration slope", {
   expect_identical(out$status, "ok")
   expect_identical(out$diagnostics$failed_replicates, 0L)
 })
+
+# --- Printed results of custom runs -----------------------------------------
+
+fake_custom_result <- function(...) {
+  x <- list(
+    outcome = "binary",
+    min_n = 64,
+    perf_n = 0.046,
+    status = "ok",
+    target_performance = 0.047,
+    metric = "brier_score",
+    model = "custom",
+    higher_is_better = FALSE,
+    components = c(data = "dataset", model = "custom", metric = "built-in"),
+    component_names = c(data = "breast", model = "elastic_net", metric = NA),
+    value_on_error = 0.25,
+    mean_or_assurance = "mean",
+    n_reps_total = 200,
+    data_source = list(
+      type = "dataset",
+      rows_used = 683,
+      source_rows = 699,
+      predictors = 9,
+      pool_size = 1e5
+    ),
+    diagnostics = list(
+      curve = list(n_ci = c(49, 83)),
+      failed_replicates = 0L,
+      total_replicates = 220L,
+      replicates = data.frame(first_error = NA_character_)
+    )
+  )
+  # Replace whole elements (NULL removes one).
+  args <- list(...)
+  for (nm in names(args)) {
+    x[nm] <- list(args[[nm]])
+    if (is.null(args[[nm]])) x[[nm]] <- NULL
+  }
+  class(x) <- "pmsims"
+  x
+}
+
+test_that("print() describes a dataset, names a custom model and gives the interval", {
+  out <- capture_pmsims_output(print(fake_custom_result()))
+  expect_match(out, "Synthetic, from 683 complete rows of 699")
+  expect_match(out, "Synthetic population\\s+100,000 rows")
+  expect_match(out, "Predictors\\s+9")
+  expect_match(out, "Custom \\(elastic_net\\)")
+  expect_match(out, "Minimum sample size\\s+64\\s+\\(interval 49 to 83\\)")
+  expect_no_match(out, "Failed replicates")
+})
+
+test_that("print() reports failed replicates with the fallback and first error", {
+  x <- fake_custom_result(
+    diagnostics = list(
+      failed_replicates = 18L,
+      total_replicates = 320L,
+      replicates = data.frame(first_error = c(NA, "boom: did not converge"))
+    )
+  )
+  out <- capture_pmsims_output(print(x))
+  expect_match(out, "Failed replicates\\s+18 of 320")
+  expect_match(out, "given the value 0.25")
+  expect_match(out, "First\\s+error: \"boom: did not converge\"")
+})
+
+test_that("print() names custom data and metrics, and handles open intervals", {
+  x <- fake_custom_result(
+    metric = NULL,
+    model = NULL,
+    components = c(data = "custom", model = "custom", metric = "custom"),
+    component_names = c(data = "my_data", model = NA, metric = "my_r2"),
+    data_source = list(type = "custom", predictors = 3),
+    diagnostics = list(curve = list(n_ci = c(125, Inf)))
+  )
+  out <- capture_pmsims_output(print(x))
+  expect_match(out, "Data\\s+Custom \\(my_data\\)")
+  expect_match(out, "Predictors\\s+3")
+  expect_match(out, "Model\\s+Custom\n")
+  expect_match(out, "my_r2 ")
+  expect_match(out, "interval 125 to unbounded")
+})
+
+test_that("simulate_custom() records component names and the data source", {
+  f <- custom_components_for_names()
+  my_data <- f$data
+  my_model <- f$model
+  set.seed(1)
+  res <- suppressMessages(simulate_custom(
+    my_data,
+    my_model,
+    "r2",
+    target_performance = 0.4,
+    mean_or_assurance = "mean",
+    n_reps_total = 60,
+    test_n = 1000,
+    progress = FALSE,
+    verify_reps = 10
+  ))
+  expect_equal(res$component_names[["data"]], "my_data")
+  expect_equal(res$component_names[["model"]], "my_model")
+  expect_true(is.na(res$component_names[["metric"]]))
+  expect_equal(res$data_source, list(type = "custom", predictors = 2L))
+  expect_equal(res$value_on_error, 0)
+
+  # A built-in generator passed to simulate_custom() is described as the
+  # wrappers describe it.
+  gen <- pmsims_data(
+    "binary",
+    signal_parameters = 4,
+    outcome_prevalence = 0.2,
+    maximum_achievable_cstatistic = 0.75
+  )
+  set.seed(1)
+  res2 <- suppressMessages(simulate_custom(
+    gen,
+    "glm",
+    "auc",
+    target_performance = 0.7,
+    mean_or_assurance = "mean",
+    n_reps_total = 60,
+    test_n = 1000,
+    progress = FALSE,
+    verify_reps = 10
+  ))
+  expect_equal(res2$outcome_prevalence, 0.2)
+  expect_equal(res2$signal_parameters, 4)
+  expect_equal(res2$maximum_achievable_cstatistic, 0.75)
+  out <- capture_pmsims_output(print(res2))
+  expect_match(out, "Prevalence\\s+0.20")
+  expect_match(out, "Large-sample C-statistic\\s+0.750")
+})
