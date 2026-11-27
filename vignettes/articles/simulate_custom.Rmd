@@ -21,7 +21,7 @@ A `pmsims` simulation has three components:
 
 `simulate_binary()`, `simulate_continuous()` and `simulate_survival()` use
 built-in versions of all three. `simulate_custom()` lets you replace any of
-them with your own, and keep the built-in versions of the rest.
+them with your own.
 
 | Component | Built-in | Your own |
 |---|---|---|
@@ -67,19 +67,17 @@ binary_data
 head(binary_data(5))
 ```
 
-The generator is a function of the sample size. Its datasets have the outcome
-in column `y`, coded 0/1, and the predictors in the other columns, which is the
-layout the built-in models and metrics expect.
+The generator is a function of the sample size. It returns a data frame with
+the outcome in column `y` (coded 0/1) and the predictors in the other columns.
 
 ### Reproducing `simulate_binary()`
 
-With this generator, the built-in logistic regression (`"glm"`) and the
-built-in C-statistic (`"auc"`), `simulate_custom()` reproduces
-`simulate_binary()` exactly. Both runs below start from the same seed. Setting
-up the generator uses random numbers, so it is created again after the seed is
-set, just as `simulate_binary()` creates it after the seed. (A small
-simulation budget keeps the article quick to build; use the defaults for an
-analysis.)
+`simulate_custom()` with this generator, the built-in logistic regression
+(`"glm"`) and the built-in C-statistic (`"auc"`) gives the same result as
+`simulate_binary()`. Both runs below start from the same seed. `pmsims_data()`
+uses random numbers when it sets up the generator, so we create it again after
+setting the seed. (We use a small simulation budget to keep the build time
+down. Use the defaults for an analysis.)
 
 ```{r}
 set.seed(1234)
@@ -142,7 +140,7 @@ attr(elastic_net, "predict") <- function(fit, newdata) {
 }
 ```
 
-We now replace `"glm"` with the elastic net, keeping the same data and metric.
+We now use the elastic net in place of `"glm"`.
 
 ```{r, message = FALSE}
 set.seed(1234)
@@ -176,8 +174,8 @@ choose the fallback, set `attr(metric_function, "value_on_error")`.
 The second example starts from a real dataset rather than a simulation model.
 `BreastCancer` describes nine cytological characteristics of 699 tissue
 samples, each scored from 1 to 10, and whether the sample was malignant (see
-its [help page][breast-cancer]). The scores are stored as ordered factors; we
-make them numbers, so that each is one predictor.
+its [help page][breast-cancer]). The scores are stored as ordered factors. We
+convert them to numbers so that each is a single predictor.
 
 [breast-cancer]: https://search.r-project.org/CRAN/refmans/mlbench/html/BreastCancer.html
 
@@ -194,12 +192,12 @@ str(breast)
 data once to `synthpop::syn()`, which fits a sequence of models (classification
 and regression trees, by default) and generates a large synthetic population
 from them. Each simulated training or test set is then a sample of rows from
-that population. Synthesis is the slow step, so it is done once, and sampling
-is fast.
+that population. synthpop is slow, so this is done only once.
 
 We name the outcome column with `y`. A two-level factor outcome is coded 0/1,
 rows with missing values are dropped, and factor predictors (here there are
-none) become 0/1 indicator columns. Each step is reported.
+none) become 0/1 indicator columns. `pmsims_data_from()` prints a message for
+each of these steps.
 
 ```{r}
 set.seed(1234)
@@ -209,23 +207,23 @@ head(breast_data(5))
 ```
 
 The default `pool_size` is a million rows, which takes about a minute for
-data like these. A smaller pool is fine for trying things out, as here, but the
-population should be large next to the largest training set the search is
-likely to need. Training sets that make up a large share of the population
-overlap a lot, vary less than independent samples would, and so give a
-sample size that is too small. `simulate_custom()` warns when this might be the
-case.
+data like these. We use a smaller pool here to keep the build time down. The
+population should be much larger than the largest training set the search is
+likely to need. If training sets are a large share of the population, they
+overlap and vary less than independent samples would, and the sample size will
+be underestimated. `simulate_custom()` gives a warning if the sample size it
+finds is more than a tenth of the training part of the population.
 
 The population is split into a test part (a fifth of it, by default) and a
 training part. Each replicate draws its test set from the test part and its
 training set from the training part, so the two never share rows.
 
-The synthetic population is only as close to the real data as synthpop's
-models are. Trees follow the data closely, so a population built from a small
-dataset carries that sample's quirks, and the best achievable performance can
-be optimistic. Synthetic rows can also repeat real ones (about two-thirds did
-in our tests with these data), so do not share the generator or its samples if
-the data are confidential.
+synthpop's classification and regression trees follow the data closely. With a
+small dataset, the synthetic population will reproduce chance features of that
+sample, which may make the best achievable performance optimistic. Synthetic
+rows can also be exact copies of real ones (about two-thirds were, in our tests
+with these data). Do not share the generator or its samples if the data are
+confidential.
 
 ### Best achievable performance
 
@@ -234,12 +232,12 @@ We assess logistic regression (`"glm"`) by its Brier score
 predicted probability. Smaller is better, so `pmsims` looks for the smallest
 sample size at which the Brier score is *at or below* the target.
 
-The target must be achievable: the Brier score cannot fall below what the model
-reaches with unlimited data. With the built-in generator of Example 1, this
-bound followed from the inputs. With a dataset it is unknown, so we estimate
-it by fitting the model to a few very large training sets.
-`pmsims_max_performance()` does this, and takes the components as
-`simulate_custom()` does.
+The Brier score cannot fall below the value the model reaches with unlimited
+data, so the target must be above this. With the built-in generator of
+Example 1, this bound followed from the inputs. With a dataset it is unknown,
+so we estimate it by fitting the model to a few very large training sets.
+`pmsims_max_performance()` does this. It takes the same component arguments as
+`simulate_custom()`.
 
 ```{r}
 set.seed(1234)
@@ -253,8 +251,6 @@ best <- pmsims_max_performance(
 )
 best
 ```
-
-The closer the target is to this bound, the larger the sample needed.
 
 ### Running `simulate_custom()`
 
@@ -292,7 +288,8 @@ simulate_custom(breast_data, elastic_net, "calibration_slope", target_performanc
 You can also pass a data frame straight to `simulate_custom()`, as
 `data_function = breast`, if its outcome column is called `y` (or `time` and
 `event`). `pmsims_data_from()` is then called with its default settings.
-Calling it yourself, as above, lets you control the population and reuse it.
+Calling `pmsims_data_from()` yourself means you can set the pool size and reuse
+the population across runs.
 
 ## Writing your own metric
 
@@ -347,6 +344,7 @@ probit_data <- function(n) {
 simulate_custom(probit_data, "glm", "auc", target_performance = 0.7)
 ```
 
-`pmsims` checks a sample from the generator before the search starts, works out
-the outcome type from it (set `outcome` to say it yourself), and reports
-anything that does not fit the built-in components.
+Before the search starts, `pmsims` checks a sample from the generator. It
+infers the outcome type from the columns (set `outcome` to override this), and
+stops with an error if the columns do not suit the built-in components, e.g. a
+missing `y` column or non-numeric predictors for the lasso.
