@@ -29,15 +29,13 @@ them with your own, and keep the built-in versions of the rest.
 | Model | a name: `"glm"`, `"lm"`, `"coxph"`, `"lasso"`, `"ridge"`, `"rf"`, `"xgboost"` | `function(data)` returning a fitted model |
 | Metric | a name: `"auc"`, `"calibration_slope"`, `"brier_score"`, `"r2"`, `"cindex"`, ... | `function(test_data, fit, model)` returning a number |
 
-This article has two examples, which differ in where the data come from:
+The two examples below differ in where the data come from:
 
-1. **Built-in data, your own model.** The data are simulated by the built-in
-   generator, as in `simulate_binary()`, and the model is an elastic net that
+1. Built-in data and your own model: the data are simulated by the built-in
+   generator, as in `simulate_binary()`, and the model is an elastic net, which
    `pmsims` does not provide.
-2. **Data from a dataset.** The data are sampled from a synthetic population
-   built from a real dataset, and the model and metric are built-in.
-
-The last sections show how to write your own metric or data generator.
+2. Data from a dataset: the data are sampled from a synthetic population built
+   from a real dataset, and the model and metric are built-in.
 
 We use four packages: `pmsims`; `glmnet`, for the elastic net; `mlbench`, for
 the dataset in the second example; and `synthpop`, which `pmsims` uses to build
@@ -54,8 +52,8 @@ library(mlbench)
 ### The built-in data generator
 
 `pmsims_data()` returns the data generator that the wrappers use, set up
-from the same inputs. Here, a binary outcome with a prevalence of 0.2, eight
-predictors, and a C-statistic of 0.8 for a model fitted to unlimited data.
+from the same inputs. Here we use a binary outcome with a prevalence of 0.2,
+eight predictors and a C-statistic of 0.8 for a model fitted to unlimited data.
 
 ```{r}
 set.seed(1234)
@@ -73,7 +71,7 @@ The generator is a function of the sample size. Its datasets have the outcome
 in column `y`, coded 0/1, and the predictors in the other columns, which is the
 layout the built-in models and metrics expect.
 
-### The wrappers are `simulate_custom()` with built-in parts
+### Reproducing `simulate_binary()`
 
 With this generator, the built-in logistic regression (`"glm"`) and the
 built-in C-statistic (`"auc"`), `simulate_custom()` reproduces
@@ -117,14 +115,11 @@ custom <- simulate_custom(
 c(simulate_binary = wrapper$min_n, simulate_custom = custom$min_n)
 ```
 
-So any one of the three components can be swapped for your own, and the rest
-of the simulation stays as the wrapper would run it.
-
 ### Your own model: an elastic net
 
-A model function takes a training set and returns a fitted model. Here, an
-elastic net from `glmnet`, with the mixing parameter set to 0.5 and the penalty
-chosen by cross-validation. `glmnet` needs a matrix of predictors, which are
+A model function takes a training set and returns a fitted model. Here we use
+an elastic net from `glmnet`, with the mixing parameter set to 0.5 and the
+penalty chosen by cross-validation. `glmnet` needs a matrix of predictors, which are
 all the columns other than `y`.
 
 ```{r}
@@ -147,7 +142,7 @@ attr(elastic_net, "predict") <- function(fit, newdata) {
 }
 ```
 
-Now the elastic net takes the place of `"glm"`, with the same data and metric.
+We now replace `"glm"` with the elastic net, keeping the same data and metric.
 
 ```{r, message = FALSE}
 set.seed(1234)
@@ -168,10 +163,11 @@ against `r custom$min_n` for unpenalised logistic regression.
 
 The summary also reports replicates whose model failed. At the smallest sample
 sizes tried, a training set can have so few events that `cv.glmnet()` stops
-with an error. Such replicates are counted, given a fallback value (0.5 for
-the C-statistic) and shown with the first error, so you can judge whether they
-matter. A few failures at sample sizes well below the answer, as here, do not.
-To choose the fallback, set `attr(metric_function, "value_on_error")`.
+with an error. These replicates are counted, given a fallback value (0.5 for
+the C-statistic) and reported with the first error. Here, the failures were all
+at n = `r with(result_1$diagnostics$replicates, paste(unique(n[failed > 0]), collapse = " and "))`,
+well below the minimum sample size, so they are unlikely to affect it. To
+choose the fallback, set `attr(metric_function, "value_on_error")`.
 
 ## Example 2: data from a dataset
 
@@ -216,7 +212,7 @@ The default `pool_size` is a million rows, which takes about a minute for
 data like these. A smaller pool is fine for trying things out, as here, but the
 population should be large next to the largest training set the search is
 likely to need. Training sets that make up a large share of the population
-overlap a lot, vary less than truly independent samples would, and so give a
+overlap a lot, vary less than independent samples would, and so give a
 sample size that is too small. `simulate_custom()` warns when this might be the
 case.
 
@@ -224,13 +220,14 @@ The population is split into a test part (a fifth of it, by default) and a
 training part. Each replicate draws its test set from the test part and its
 training set from the training part, so the two never share rows.
 
-**A caveat.** The synthetic population is only as close to the real data as
-synthpop's models are. Trees follow the data closely, so a population built
-from a small dataset carries that sample's quirks, and the best achievable
-performance can be optimistic. Many synthetic rows will repeat real ones, so do
-not share the generator or its samples if the data are confidential.
+The synthetic population is only as close to the real data as synthpop's
+models are. Trees follow the data closely, so a population built from a small
+dataset carries that sample's quirks, and the best achievable performance can
+be optimistic. Synthetic rows can also repeat real ones (about two-thirds did
+in our tests with these data), so do not share the generator or its samples if
+the data are confidential.
 
-### What is the best achievable performance?
+### Best achievable performance
 
 We assess logistic regression (`"glm"`) by its Brier score
 (`"brier_score"`), the mean squared difference between the outcome and the
@@ -257,8 +254,7 @@ best <- pmsims_max_performance(
 best
 ```
 
-The gap between the target and this bound largely determines the sample size:
-the closer the target, the larger the sample needed.
+The closer the target is to this bound, the larger the sample needed.
 
 ### Running `simulate_custom()`
 
@@ -302,7 +298,7 @@ Calling it yourself, as above, lets you control the population and reuse it.
 
 A custom metric takes three arguments, in this order: the test data, the fitted
 model, and the model's name (which you may ignore). It returns a single number.
-Attributes on the function tell `pmsims` more about it:
+It can carry three optional attributes:
 
 - `"metric"` names it, for labels in printed results;
 - `"higher_is_better"`, `TRUE` by default, says which direction is better;
@@ -323,7 +319,7 @@ attr(my_brier, "value_on_error") <- 0.25
 ```
 
 To score a *built-in* model with your own metric, use `pmsims_predict()`, which
-knows how each built-in model predicts. For example, the proportion of
+returns predictions from any built-in model. For example, the proportion of
 outcomes correctly flagged by a lasso model at a risk threshold of 0.5:
 
 ```{r, eval = FALSE}
