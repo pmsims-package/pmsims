@@ -409,6 +409,29 @@ build_data_generator <- function(
 print.pmsims_component <- function(x, ...) {
   component <- attr(x, "component", exact = TRUE)
   outcome <- attr(x, "outcome", exact = TRUE)
+  if (identical(attr(x, "source", exact = TRUE), "synthpop")) {
+    s <- attr(x, "settings", exact = TRUE)
+    big <- function(v) format(v, big.mark = ",", scientific = FALSE)
+    cat(sprintf(
+      "<pmsims data generator from a dataset, %s outcome>\n",
+      outcome
+    ))
+    cat(sprintf(
+      "  synthetic population of %s rows (synthpop, %s): %s training, %s test\n",
+      big(attr(x, "pool_size", exact = TRUE)),
+      paste(unique(s$method), collapse = "/"),
+      big(attr(x, "train_pool_size", exact = TRUE)),
+      big(attr(x, "test_pool_size", exact = TRUE))
+    ))
+    cat(sprintf(
+      "  from %s complete rows of %s; %d predictor column%s\n",
+      big(s$rows_used),
+      big(s$source_rows),
+      length(s$predictors),
+      if (length(s$predictors) == 1L) "" else "s"
+    ))
+    return(invisible(x))
+  }
   what <- switch(
     component,
     model = sprintf(
@@ -670,9 +693,21 @@ resolve_components <- function(
   if (missing(data_function) || is.null(data_function)) {
     cli::cli_abort("{.arg data_function} is missing.")
   }
+  if (!is.null(outcome)) {
+    outcome <- check_outcome(outcome)
+  }
+  # A dataset in place of a generator: a synthetic population with the
+  # default settings (see R/data_from.R).
+  if (is.data.frame(data_function)) {
+    cli::cli_alert_info(c(
+      "Building a synthetic population from the data with {.fn pmsims_data_from}. ",
+      "Call it yourself to set the pool size or to reuse the population."
+    ))
+    data_function <- pmsims_data_from(data_function, outcome = outcome)
+  }
   if (!is.function(data_function)) {
     cli::cli_abort(
-      "{.arg data_function} must be a function of the sample size {.arg n}."
+      "{.arg data_function} must be a function of the sample size {.arg n}, or a data frame."
     )
   }
   for (arg in c("model_function", "metric_function")) {
@@ -684,9 +719,6 @@ resolve_components <- function(
         "{.arg {arg}} must be a function or the name of a built-in {sub('_function', '', arg)}."
       )
     }
-  }
-  if (!is.null(outcome)) {
-    outcome <- check_outcome(outcome)
   }
 
   # The outcome, from the argument or the components' attributes.

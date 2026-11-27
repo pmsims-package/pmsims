@@ -489,12 +489,7 @@ test_that("simulate_custom validates its components and target", {
     "data_function"
   )
   expect_error(
-    simulate_custom(
-      data.frame(y = 1),
-      f$model,
-      f$metric,
-      target_performance = 0.9
-    ),
+    simulate_custom(1, f$model, f$metric, target_performance = 0.9),
     "must be a function"
   )
   expect_error(
@@ -504,6 +499,18 @@ test_that("simulate_custom validates its components and target", {
   expect_error(
     simulate_custom(f$data, f$model, f$metric, target_performance = "high"),
     "single number"
+  )
+  # A data frame is synthesised (see test-data_from.R), so a dataset without
+  # predictors is reported as such.
+  skip_if_not_installed("synthpop")
+  expect_error(
+    suppressMessages(simulate_custom(
+      data.frame(y = 1),
+      f$model,
+      f$metric,
+      target_performance = 0.9
+    )),
+    "no predictor columns"
   )
 })
 

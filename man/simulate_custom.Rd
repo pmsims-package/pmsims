@@ -30,7 +30,10 @@ simulate_custom(
 \arguments{
 \item{data_function}{Function taking a single argument, \code{n}, giving the
 training sample size, and returning a dataset that can be passed to
-\code{model_function}, or a built-in generator from \code{\link[=pmsims_data]{pmsims_data()}}.}
+\code{model_function}, or a built-in generator from \code{\link[=pmsims_data]{pmsims_data()}}. It can
+also be a generator built from a dataset with \code{\link[=pmsims_data_from]{pmsims_data_from()}}, or a
+data frame with outcome column \code{y} (or \code{time} and \code{event}), a shorthand
+for \code{pmsims_data_from(data)} with the default settings.}
 
 \item{model_function}{Function that fits a model to the dataset returned by
 \code{data_function}. It must take the generated dataset as its only argument
@@ -226,7 +229,21 @@ returning predictions, used when a built-in metric scores this custom
 model (see above).}
 \item{\code{attr(data_function, "outcome")}}{Outcome type, as the \code{outcome}
 argument.}
+\item{\code{attr(data_function, "test_data_function")}}{Function of \code{n} used
+to draw the test sets in place of \code{data_function}, for example to draw
+them from a separate pool of rows. \code{\link[=pmsims_data_from]{pmsims_data_from()}} sets it.}
 }
+}
+
+\section{A dataset in place of a data generator}{
+
+\code{\link[=pmsims_data_from]{pmsims_data_from()}} builds a large synthetic population from a dataset
+with \pkg{synthpop}, once, and the search samples its training and test
+sets from disjoint parts of it. \code{test_n} must not exceed the test part, and
+the search goes no further than the training part. A warning follows when
+the sample size found is more than a tenth of the training part, as
+training sets then share many rows. \code{\link[=pmsims_max_performance]{pmsims_max_performance()}} estimates
+the ceiling the target must lie below.
 }
 
 \section{Random numbers}{
@@ -299,5 +316,6 @@ est_probit$min_n
 }
 \seealso{
 \code{\link[=simulate_binary]{simulate_binary()}}, \code{\link[=simulate_continuous]{simulate_continuous()}}, \code{\link[=simulate_survival]{simulate_survival()}},
-\code{\link[=pmsims_data]{pmsims_data()}}, \code{\link[=pmsims_model]{pmsims_model()}}, \code{\link[=pmsims_metric]{pmsims_metric()}}
+\code{\link[=pmsims_data]{pmsims_data()}}, \code{\link[=pmsims_model]{pmsims_model()}}, \code{\link[=pmsims_metric]{pmsims_metric()}},
+\code{\link[=pmsims_data_from]{pmsims_data_from()}}, \code{\link[=pmsims_max_performance]{pmsims_max_performance()}}
 }
