@@ -13,7 +13,10 @@
 #'
 #' @param data_function Function taking a single argument, `n`, giving the
 #'   training sample size, and returning a dataset that can be passed to
-#'   `model_function`, or a built-in generator from [pmsims_data()].
+#'   `model_function`, or a built-in generator from [pmsims_data()]. It can
+#'   also be a generator built from a dataset with [pmsims_data_from()], or a
+#'   data frame with outcome column `y` (or `time` and `event`), a shorthand
+#'   for `pmsims_data_from(data)` with the default settings.
 #' @param model_function Function that fits a model to the dataset returned by
 #'   `data_function`. It must take the generated dataset as its only argument
 #'   and return a fitted model object. Alternatively, the name of a built-in
@@ -174,7 +177,19 @@
 #'     model (see above).}
 #'   \item{`attr(data_function, "outcome")`}{Outcome type, as the `outcome`
 #'     argument.}
+#'   \item{`attr(data_function, "test_data_function")`}{Function of `n` used
+#'     to draw the test sets in place of `data_function`, for example to draw
+#'     them from a separate pool of rows. [pmsims_data_from()] sets it.}
 #' }
+#'
+#' @section A dataset in place of a data generator:
+#' [pmsims_data_from()] builds a large synthetic population from a dataset
+#' with \pkg{synthpop}, once, and the search samples its training and test
+#' sets from disjoint parts of it. `test_n` must not exceed the test part, and
+#' the search goes no further than the training part. A warning follows when
+#' the sample size found is more than a tenth of the training part, as
+#' training sets then share many rows. [pmsims_max_performance()] estimates
+#' the ceiling the target must lie below.
 #'
 #' @section Random numbers:
 #' Each simulation replicate runs on its own random-number stream, derived from
@@ -183,7 +198,8 @@
 #' numbers other parts of the search consumed.
 #'
 #' @seealso [simulate_binary()], [simulate_continuous()], [simulate_survival()],
-#'   [pmsims_data()], [pmsims_model()], [pmsims_metric()]
+#'   [pmsims_data()], [pmsims_model()], [pmsims_metric()],
+#'   [pmsims_data_from()], [pmsims_max_performance()]
 #'
 #' @examples
 #' # Three independent predictors with a population R-squared of 0.5.
@@ -330,9 +346,18 @@ simulate_custom <- function(
   ) {
     cli::cli_abort("{.arg target_performance} must be a single number.")
   }
+  user_max_n <- !is.null(max_n)
   if (is.null(max_n)) {
     max_n <- default_max_n(attr(model_function, "model", exact = TRUE))
   }
+  # A generator from a dataset can draw at most its synthetic pool.
+  max_n <- apply_pool_limits(
+    data_function,
+    test_n = test_n,
+    max_n = max_n,
+    max_sample_size = max_sample_size,
+    user_max_n = user_max_n
+  )
 
   # A calibration-slope target for a built-in penalised or tree-based model is
   # searched on the CSSE scale, as in the wrappers (see R/csse_internal.R).
@@ -547,7 +572,7 @@ simulate_custom <- function(
     metric_function = user_metric_function,
     model = attr(model_function, "model", exact = TRUE),
     metric = attr(user_metric_function, "metric", exact = TRUE),
-    components = ifelse(components$builtin, "built-in", "custom"),
+    components = component_sources(components$builtin, data_function),
     higher_is_better = higher_is_better,
     c_statistic = c_statistic,
     test_n = test_n,
@@ -574,6 +599,7 @@ simulate_custom <- function(
     results_list <- restore_negated_scale(results_list, user_target_performance)
   }
   results_list <- restore_calibration_slope_scale(results_list, csse_plan)
+  warn_pool_share(results_list, data_function)
   attr(results_list, "class") <- "pmsims"
   return(results_list)
 }
@@ -598,6 +624,15 @@ restore_negated_scale <- function(output, target_performance) {
   output$target_performance <- target_performance
   output$negated_scale <- TRUE
   output
+}
+
+# "built-in", "custom" or "dataset" for each component.
+component_sources <- function(builtin, data_function) {
+  out <- ifelse(builtin, "built-in", "custom")
+  if (identical(attr(data_function, "source", exact = TRUE), "synthpop")) {
+    out[["data"]] <- "dataset"
+  }
+  out
 }
 
 # Default largest sample size: lower for random forests and xgboost, where one

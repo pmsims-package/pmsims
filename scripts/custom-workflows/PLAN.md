@@ -324,16 +324,28 @@ synthetic population with synthpop and samples from it.
    with-replacement sampling, and add the caveat about synthetic fidelity
    and small source datasets.
 
-### Open questions for Part 3
+### Part 3 decisions (agreed 2026-11-27) and what was built
 
-- Default pool size: 1e6 costs about 1 minute and 1 GB for 10 columns, and
-  grows with columns. Make the default adaptive (e.g.
-  `min(1e6, budget)`), or keep 1e6 and print the time?
-- Should the synthetic pool be cached on disk between runs (keyed by data
-  hash and seed)?
-- Should synthesis happen inside `simulate_custom()` at all, or only through
-  the explicit constructor? The constructor makes the expensive step
-  visible and reusable across several targets.
+- Train/test separation: disjoint test and training parts of the pool
+  (`test_share = 0.2`). The evaluator uses `attr(data_function,
+  "test_data_function")` when present, its only change. `max_n` is capped at
+  the training part; `test_n` and `max_sample_size` beyond the pool are
+  errors; a warning follows if `min_n` is over 10% of the training part.
+- Pool size: 1e6 by default, with a message giving the synthesis time.
+  Factor columns are much slower than numeric (28 s for 1e5 rows of
+  BreastCancer as factors, against 6 s as numbers).
+- Both `pmsims_data_from()` and data-frame shorthand in `simulate_custom()`.
+  The outcome column is named with `y =` (or `time =`, `event =`); `outcome`
+  stays the outcome *type*, as in `pmsims_data()`.
+- Factor predictors become indicator columns after synthesis (synthpop
+  models them as factors); `factors = "keep"` leaves them.
+- Complete cases, with a message. Constant predictors are dropped.
+- The outcome columns are synthesised last, so they are modelled given all
+  predictors. No disk caching. `pmsims_max_performance()` added; a fidelity
+  report deferred (the docs point to `synthpop::compare()`).
+- The article is rewritten: BreastCancer through `pmsims_data_from()`, a
+  custom elastic net with a `predict` attribute, the built-in Brier score.
+  DescTools is no longer needed.
 
 ---
 

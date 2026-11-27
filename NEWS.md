@@ -23,6 +23,24 @@
 - The optional attributes of custom components are documented in one place,
   in `?simulate_custom` (#99).
 
+## A dataset in place of a data generator
+
+- New `pmsims_data_from()` builds a data generator from a dataset. It
+  synthesises a large population from the data once with synthpop (a million
+  rows by default), and each replicate samples its training and test sets from
+  disjoint parts of it. Outcome columns are renamed and coded for the built-in
+  models and metrics, incomplete rows are dropped, and factor predictors
+  become indicator columns.
+- `simulate_custom()` also accepts a data frame as `data_function`, a
+  shorthand for `pmsims_data_from()` with the default settings. `test_n` and
+  the search are limited to the pool, and a warning follows if the sample size
+  is a large share of it.
+- New `pmsims_max_performance()` estimates the best performance a model
+  reaches with a very large training set, the bound a target must respect.
+- A data generator can supply test sets from a separate function, through its
+  `"test_data_function"` attribute.
+- The `simulate_custom` article is rewritten around these.
+
 ## Metrics where smaller is better
 
 - Metrics where smaller is better can now be search targets: the sample size

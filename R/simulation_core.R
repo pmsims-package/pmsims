@@ -161,6 +161,16 @@ new_evaluator <- function(
   cores = 1L
 ) {
   model <- attr(model_function, "model", exact = TRUE)
+  # A data generator can supply its test sets from a separate function, so
+  # that test and training rows never coincide (pmsims_data_from() samples
+  # them from disjoint parts of a synthetic pool). Otherwise both come from
+  # data_function.
+  test_data_function <- attr(
+    data_function,
+    "test_data_function",
+    exact = TRUE
+  ) %||%
+    data_function
   counters <- new.env(parent = emptyenv())
   log <- new.env(parent = emptyenv())
   log$rows <- list()
@@ -171,7 +181,7 @@ new_evaluator <- function(
     value <- withCallingHandlers(
       tryCatch(
         {
-          test_data <- data_function(test_n)
+          test_data <- test_data_function(test_n)
           train_data <- data_function(n)
           fit <- model_function(train_data)
           metric_function(test_data, fit, model)

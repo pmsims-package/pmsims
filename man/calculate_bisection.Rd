@@ -29,7 +29,10 @@ calculate_bisection(
 \arguments{
 \item{data_function}{Function taking a single argument, \code{n}, giving the
 training sample size, and returning a dataset that can be passed to
-\code{model_function}, or a built-in generator from \code{\link[=pmsims_data]{pmsims_data()}}.}
+\code{model_function}, or a built-in generator from \code{\link[=pmsims_data]{pmsims_data()}}. It can
+also be a generator built from a dataset with \code{\link[=pmsims_data_from]{pmsims_data_from()}}, or a
+data frame with outcome column \code{y} (or \code{time} and \code{event}), a shorthand
+for \code{pmsims_data_from(data)} with the default settings.}
 
 \item{model_function}{Function that fits a model to the dataset returned by
 \code{data_function}. It must take the generated dataset as its only argument
