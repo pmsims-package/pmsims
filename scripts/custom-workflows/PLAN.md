@@ -369,3 +369,22 @@ Part 1 first. Its tests are the safety net for the Part 2 refactor. Part 2
 step 1 (constructors + wrapper refactor) next, because Part 3's data
 contract depends on it. Then the rest of Part 2 and Part 3 can proceed in
 parallel. Aim for one PR per part, or per numbered step for Part 2.
+
+## Open questions (27 November 2026)
+
+Kept here rather than in the note for colleagues.
+
+1. Should the two behaviour changes beyond the interface (start values for
+   custom data, and `calibration_in_the_large` for continuous outcomes as an
+   absolute value) go in a separate pull request?
+2. With a small simulation budget (around 120 replicates), the curve search
+   can stop at a small `n` with status `not_bracketed`; with 400 replicates
+   the same case gives n = 105. This is engine behaviour that predates this
+   branch. No GitHub issue has been opened for it yet.
+3. `calculate_metrics_perf()` and `pmsims_objective_function()` are no longer
+   used. Remove them?
+4. `print()` could also keep the near-ceiling warnings and the verification
+   at the chosen sample size, which currently appear only during the run.
+5. The site is not built for branches. An upload step in the pull-request job
+   of `pkgdown.yaml` would let reviewers download each pull request's site.
+
