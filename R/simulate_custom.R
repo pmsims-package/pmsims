@@ -585,8 +585,27 @@ check_result <- function(
   if (!status %in% c("ok", "not_verified")) {
     min_n <- perf_n <- NA_real_
   }
+
+  # mlpwr engine: flag answers on the lower end of the stage-1 range or not
+  # verified. Floor picks of the GP search under-size, and the verification
+  # often passes them on flat criteria. Reported only; the status is kept.
+  flag <- NA_character_
+  if (isTRUE(search$flag_lower_bound)) {
+    why <- c(
+      if (identical(search$at_bound, "lower")) "lower_bound",
+      if (identical(status, "not_verified")) "not_verified"
+    )
+    if (length(why)) flag <- paste(why, collapse = ",")
+  }
+
   if (!identical(status, "ok")) {
     warning(status_message, call. = FALSE)
+  } else if (!is.na(flag)) {
+    cli::cli_alert_warning(paste(
+      "The estimate is the lower end of the stage-1 range",
+      "({search$bounds[1]}-{search$bounds[2]}). Such answers of the mlpwr",
+      "engine are often too small; check it, e.g. with method = \"curve\"."
+    ))
   } else if (identical(search$at_bound, "lower")) {
     cli::cli_alert_info(paste(
       "The estimate lies on the lower edge of the search range",
@@ -644,6 +663,8 @@ check_result <- function(
     diagnostics = list(
       bounds = search$bounds,
       at_bound = search$at_bound %||% NA_character_,
+      flag = flag,
+      closing_check = search$closing_check,
       adaptive_stop_reason = search$adaptive_stop_reason %||% NA_character_,
       max_achievable_perf = search$max_achievable_perf %||% NA_real_,
       mlpwr_warnings = search$mlpwr_warnings %||% character(0),

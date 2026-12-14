@@ -195,7 +195,9 @@ test_that("simulate_custom stops at max_n when the target is out of reach", {
   expect_error(plot(res), "search stopped")
 })
 
-test_that("an unreachable target without max_n is flagged by the check", {
+test_that("an unreachable target without max_n stops at the default max_n", {
+  # The mlpwr engine's stage 1 has no plateau stop, so the ladder climbs to
+  # the default max_n and reports the target as not bracketed.
   fc <- fake_curve_components(ceiling = 0.85)
   set.seed(3)
   expect_warning(
@@ -211,9 +213,9 @@ test_that("an unreachable target without max_n is flagged by the check", {
       progress = FALSE,
       method = "mlpwr"
     )),
-    "clearly below the target"
+    "No sample size up to"
   )
-  expect_identical(res$status, "not_verified")
+  expect_identical(res$status, "not_bracketed")
 })
 
 test_that("simulate_custom flags an answer that fails the check", {

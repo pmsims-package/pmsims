@@ -63,7 +63,13 @@ calculate_mlpwr <- function(
     c_statistic = c_statistic,
     mean_or_assurance = mean_or_assurance,
     evaluator = evaluator,
-    max_n = max_n
+    max_n = max_n,
+    # No plateau stop on this path: on flat criteria (CSSE, near-flat
+    # calibration slopes) the gain per doubling stays below 2 SE while the
+    # target is still far above, so the stop left mlpwr a bracket wholly below
+    # the answer. The stage-1 replicate budget and max_n still bound the
+    # ladder.
+    plateau_k = Inf
   )
   if (!is.null(stage_1$status)) {
     return(stopped_search(stage_1))
@@ -101,10 +107,15 @@ calculate_mlpwr <- function(
     ci = ci,
     n_init = n_init,
     progress = progress,
+    smooth = TRUE,
+    closing_check = TRUE,
+    stage_1_track = stage_1$track,
+    start_range = c(stage_1$min, stage_1$max),
+    value_on_error = evaluator$value_on_error %||% value_on_error,
     ...
   )
 
-  mlpwr_output(search, stage_1)
+  mlpwr_output(search, stage_1, flag_lower_bound = TRUE)
 }
 
 # -----------------------------------------------------------------------------
@@ -117,6 +128,8 @@ calculate_mlpwr <- function(
 #' start-value search on the shared evaluator. When that search reached
 #' `max_n` with performance still clearly below the target, the result carries
 #' a `status` and the main search is not run (see adaptive_status()).
+#' `plateau_k` is passed to calculate_adaptive_bounds(); `Inf` switches its
+#' plateau stop off.
 #' @keywords internal
 #' @noRd
 search_bounds <- function(
@@ -133,7 +146,8 @@ search_bounds <- function(
   mean_or_assurance,
   evaluator,
   max_n = 1e6,
-  adaptive_reps = 500
+  adaptive_reps = 500,
+  plateau_k = 3
 ) {
   if (!is.null(min_sample_size) && !is.null(max_sample_size)) {
     # A user-defined search space makes the adaptive stage redundant: its bounds
@@ -184,7 +198,8 @@ search_bounds <- function(
       mean_or_assurance = mean_or_assurance,
       verbose = FALSE,
       max_n = max_n,
-      evaluator = evaluator
+      evaluator = evaluator,
+      plateau_k = plateau_k
     ),
     error = function(e) {
       stop(
@@ -291,6 +306,14 @@ stopped_search <- function(stage_1) {
 #' search space) are collected and returned instead of being printed or lost:
 #' the simulate_*() wrappers used to suppress all warnings, so these never
 #' reached the user.
+#'
+#' With `smooth = TRUE` (and mlpwr >= 1.2.0.9001) the noise variances come
+#' from smooth_noise() and the assurance criterion is the type-8 20th
+#' percentile; otherwise each design gets a bootstrap variance of R's default
+#' (type-7) quantile, as before. With `stage_1_track`, the initial designs
+#' reuse the stage-1 replicates (mlpwr_stage1_start_data()); `start_range`
+#' sets where the initial designs go (default: `boundaries`). With
+#' `closing_check = TRUE`, mlpwr_closing_check() checks the final pick.
 #' @keywords internal
 #' @noRd
 run_mlpwr_search <- function(
@@ -303,40 +326,83 @@ run_mlpwr_search <- function(
   ci = NULL,
   n_init = 4,
   progress = FALSE,
+  smooth = FALSE,
+  closing_check = FALSE,
+  stage_1_track = NULL,
+  start_range = NULL,
+  value_on_error = NULL,
   ...
 ) {
-  aggregate_fun <- criterion_function(mean_or_assurance)
-
-  # Bootstrap variance of the criterion, used by mlpwr as the noise variance
-  # of each design point.
-  var_bootstrap <- function(x) {
-    stats::var(replicate(
-      20,
-      aggregate_fun(sample(x, length(x), replace = TRUE))
+  use_smooth <- isTRUE(smooth) && mlpwr_has_all_designs_hook()
+  if (isTRUE(smooth) && !use_smooth) {
+    cli::cli_alert_warning(paste(
+      "mlpwr {utils::packageVersion('mlpwr')} cannot take the smooth noise",
+      "model (needs mlpwr >= 1.2.0.9001); using per-design bootstrap noise."
     ))
   }
-  noise_fun <- function(x) var_bootstrap(x$y)
+
+  if (use_smooth) {
+    aggregate_fun <- criterion_function(mean_or_assurance, type = 8L)
+    noise_fun <- smooth_noise(mean_or_assurance, value_on_error = value_on_error)
+  } else {
+    aggregate_fun <- criterion_function(mean_or_assurance)
+
+    # Bootstrap variance of the criterion, used by mlpwr as the noise variance
+    # of each design point.
+    var_bootstrap <- function(x) {
+      stats::var(replicate(
+        20,
+        aggregate_fun(sample(x, length(x), replace = TRUE))
+      ))
+    }
+    noise_fun <- function(x) var_bootstrap(x$y)
+  }
+
+  start_range <- start_range %||% boundaries
+  extra <- list()
+  if (!identical(as.numeric(start_range), as.numeric(boundaries)) &&
+    is.null(stage_1_track) && use_smooth) {
+    # start_range exists from mlpwr 1.2.0.9001 on (the hook's version).
+    extra$start_range <- start_range
+  }
+
+  # One search attempt: the start data, mlpwr's search and the closing check.
+  # Run inside find_design_with_restarts(), so a restart repeats all three.
+  run_search <- function(args) {
+    if (length(stage_1_track)) {
+      args <- mlpwr_stage1_start_data(args, stage_1_track, start_range)
+    }
+    ds <- run_find_design(args)
+    if (isTRUE(closing_check)) {
+      ds <- mlpwr_closing_check(ds, setsize = args$setsize, n_init = n_init)
+    }
+    ds
+  }
 
   warnings_seen <- character(0)
   ds <- with_mlpwr_progress(progress, n_reps_total, {
     withCallingHandlers(
       find_design_with_restarts(
         utils::modifyList(
-          list(
-            simfun = function(n) evaluator$one(n, "search"),
-            aggregate_fun = aggregate_fun,
-            noise_fun = noise_fun,
-            boundaries = boundaries,
-            power = target_performance,
-            surrogate = "gpr",
-            setsize = n_reps_per,
-            evaluations = n_reps_total,
-            ci = ci,
-            n.startsets = n_init,
-            silent = !isTRUE(progress)
+          c(
+            list(
+              simfun = function(n) evaluator$one(n, "search"),
+              aggregate_fun = aggregate_fun,
+              noise_fun = noise_fun,
+              boundaries = boundaries,
+              power = target_performance,
+              surrogate = "gpr",
+              setsize = n_reps_per,
+              evaluations = n_reps_total,
+              ci = ci,
+              n.startsets = n_init,
+              silent = !isTRUE(progress)
+            ),
+            extra
           ),
           list(...)
-        )
+        ),
+        run = run_search
       ),
       warning = function(w) {
         warnings_seen <<- c(warnings_seen, conditionMessage(w))
@@ -362,12 +428,20 @@ run_mlpwr_search <- function(
     ds = ds,
     boundaries = boundaries,
     at_bound = at_bound,
+    closing_check = attr(ds, "closing_check"),
     warnings = unique(warnings_seen)
   )
 }
 
-# Engine output from an mlpwr search.
-mlpwr_output <- function(search, stage_1 = NULL, extra = list()) {
+# Engine output from an mlpwr search. With flag_lower_bound = TRUE, an answer
+# on the lower end of the search range is flagged by check_result(): on the
+# mlpwr engine such picks are mostly floor picks that under-size.
+mlpwr_output <- function(
+  search,
+  stage_1 = NULL,
+  extra = list(),
+  flag_lower_bound = FALSE
+) {
   ds <- search$ds
   perfs <- ds$dat
   perfs <- perfs[order(sapply(perfs, "[[", "x"))]
@@ -399,6 +473,8 @@ mlpwr_output <- function(search, stage_1 = NULL, extra = list()) {
         adaptive_stop_reason = stage_1$adaptive$stop_reason,
         bounds = search$boundaries,
         at_bound = search$at_bound,
+        flag_lower_bound = isTRUE(flag_lower_bound),
+        closing_check = search$closing_check,
         mlpwr_warnings = search$warnings
       )
     ),
@@ -776,13 +852,18 @@ calculate_mlpwr_bs <- function(
 #'
 #' @param args Named list of arguments for [mlpwr::find.design()].
 #' @param max_attempts Total number of searches to try.
+#' @param run Function running one search attempt on `args`.
 #' @return The [mlpwr::find.design()] result, with attribute `gp_restarts`
 #'   giving the number of restarts that were needed.
 #' @keywords internal
 #' @noRd
-find_design_with_restarts <- function(args, max_attempts = 3L) {
+find_design_with_restarts <- function(
+  args,
+  max_attempts = 3L,
+  run = run_find_design
+) {
   for (attempt in seq_len(max_attempts)) {
-    result <- tryCatch(run_find_design(args), error = function(e) e)
+    result <- tryCatch(run(args), error = function(e) e)
     if (!inherits(result, "error")) {
       attr(result, "gp_restarts") <- attempt - 1L
       return(result)

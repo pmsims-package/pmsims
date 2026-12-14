@@ -1,3 +1,27 @@
+# pmsims (development version)
+
+## mlpwr engine (`method = "mlpwr"`)
+
+- With mlpwr 1.2.0.9001 or later, the search uses a smooth noise model: the
+  replicate SD is modelled as log-linear in log n across all designs (failed
+  replicates left out), as in the curve engine's weights, and the assurance
+  criterion is the type-8 20th percentile. It reaches mlpwr through mlpwr's
+  all-designs `noise_fun` hook. With an older mlpwr the engine keeps the
+  per-design bootstrap noise and says so.
+- A closing check of mlpwr's final pick: a pick far from every design the
+  search sampled is tested with up to three more batches, and replaced by the
+  reps-weighted median design if it stays off the cluster
+  (`diagnostics$closing_check`).
+- Answers on the lower end of the stage-1 range, or not verified, carry
+  `diagnostics$flag` and a warning. The status is unchanged.
+- The search starts from the stage-1 replicates at the bracket ends
+  (`find.design(dat = )`) instead of simulating those designs again: same
+  total budget, fewer new simulations. `start_range` (where the initial
+  designs go) is the stage-1 bracket.
+- Stage 1 of this engine has no plateau stop. The stop fired on flat criteria
+  while the target was still out of reach and left a bracket wholly below the
+  answer. The stage-1 replicate budget and `max_n` still bound the ladder.
+
 # pmsims 1.1.1
 
 - On systems where xgboost is built with gcc 16's C++ library (such as CRAN's
