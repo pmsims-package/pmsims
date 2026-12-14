@@ -295,3 +295,67 @@ test_that("get_min_sample_size warns on invalid prevalence inputs", {
   )
   expect_true(survival_n > 0)
 })
+
+# Out-of-reach stop (reach_rule): performance is a known function of n plus
+# noise, so whether the target can be reached is known.
+reach_ladder <- function(perf, target, rule, sd = 0.01) {
+  data_function <- function(n) data.frame(y = seq_len(n))
+  model_function <- function(data) list(n = nrow(data))
+  attr(model_function, "model") <- "glm"
+  metric_function <- function(data, fit, model) {
+    p <- perf(fit$n)
+    if (sd > 0 && p != 0.5) p + stats::rnorm(1, 0, sd) else p
+  }
+  set.seed(11)
+  calculate_adaptive_bounds(
+    data_function = data_function,
+    model_function = model_function,
+    metric_function = metric_function,
+    value_on_error = 0,
+    start_n = 40,
+    test_n = 10,
+    n_reps_per = 20,
+    n_reps_total = 600,
+    target_performance = target,
+    threshold = 0.0001,
+    mean_or_assurance = "assurance",
+    plateau_k = Inf,
+    verbose = FALSE,
+    reach_rule = rule
+  )
+}
+top_n <- function(out) max(vapply(out$track, `[[`, numeric(1), "n"))
+
+test_that("an unreachable target stops the ladder early, by either rule", {
+  flat <- function(n) 0.70 - 2 / sqrt(n)
+  for (rule in c("curve", "gap_gain")) {
+    out <- reach_ladder(flat, target = 0.9, rule = rule)
+    expect_true(out$stop_reason %in% c("ceiling_below_target", "beyond_max_n", "gap_gain"))
+    expect_false(is.null(out$reach_status))
+    expect_lt(top_n(out), 1e5)
+  }
+  none <- reach_ladder(flat, target = 0.9, rule = "none")
+  expect_null(none$reach_status)
+  expect_gt(top_n(none), 1e5)
+})
+
+test_that("a target reached far out is not called unreachable", {
+  # The 20th percentile crosses 0.78 near n = 30,000.
+  slow <- function(n) 0.80 - 2 / sqrt(n)
+  for (rule in c("curve", "gap_gain")) {
+    out <- reach_ladder(slow, target = 0.78, rule = rule)
+    expect_null(out$reach_status)
+    expect_identical(out$stop_reason, "target_bracketed")
+  }
+})
+
+test_that("a model that predicts a constant at small n is not called unreachable", {
+  # Performance exactly 0.5 with no spread until n = 320, then a jump, as for
+  # xgboost whose min_child_weight allows no split in small samples.
+  step <- function(n) if (n < 320) 0.5 else 0.8 - 1 / sqrt(n)
+  for (rule in c("curve", "gap_gain")) {
+    out <- reach_ladder(step, target = 0.75, rule = rule)
+    expect_null(out$reach_status)
+    expect_identical(out$stop_reason, "target_bracketed")
+  }
+})

@@ -249,7 +249,9 @@ search_bounds <- function(
 
 # Status implied by the adaptive stage, or NULL when the main search should run.
 #
-# The search is stopped only when the ladder reached max_n with performance
+# The search is stopped when the ladder's out-of-reach rule fired (see
+# reach_rule in calculate_adaptive_bounds()), or when the ladder reached max_n
+# with performance
 # there still clearly below the target. A plateau is NOT treated as evidence
 # that the target is unreachable: with 20-80 replicates per sample size, the
 # Monte Carlo error of each summary is often larger than the gain from one
@@ -262,6 +264,11 @@ adaptive_status <- function(
   target_performance,
   describe = function(x) format(signif(x, 4))
 ) {
+  # The ladder's out-of-reach stop (reach_rule in calculate_adaptive_bounds())
+  # carries its own status.
+  if (!is.null(adaptive$reach_status)) {
+    return(adaptive$reach_status)
+  }
   track <- adaptive$track
   if (!length(track) || !identical(adaptive$stop_reason, "max_n_reached")) {
     return(NULL)
