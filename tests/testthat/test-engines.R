@@ -184,6 +184,7 @@ fake_find_design <- function(boundaries_store) {
   function(...) {
     args <- list(...)
     boundaries_store$boundaries <- args$boundaries
+    boundaries_store$control <- args$control
     list(
       dat = list(list(x = 50, y = c(0.79, 0.81))),
       fit = list(),
@@ -300,7 +301,10 @@ test_that("calculate_mlpwr still runs the adaptive stage without bounds", {
   )
 
   expect_identical(adaptive_calls, 1L)
-  expect_identical(store$boundaries, c(200, 400))
+  # The search may look up to 16 times above the stage-1 bracket, with the
+  # learning-curve trend.
+  expect_identical(store$boundaries, c(200, 6400))
+  expect_identical(deparse(store$control$formula), "~I(V1^-0.5)")
   expect_true(any(grepl("Adaptive starting value search", printed)))
 })
 

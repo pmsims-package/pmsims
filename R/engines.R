@@ -97,9 +97,22 @@ calculate_mlpwr <- function(
   )
 
   cli::cli_alert_info("Estimating second stage... (Gaussian process algorithm)")
+  # The search may look above the stage-1 bracket, up to 16 times its upper
+  # end (within max_n); its initial designs stay inside the bracket
+  # (start_range). Stage 1 can stop below the answer on curves that rise
+  # slowly, and a search confined to the bracket then ends on its upper edge.
+  # Searching below the bracket is not needed: stage 1 has a confident
+  # "below" call at its lower end. Only with the learning-curve trend set in
+  # run_mlpwr_search(): with a constant trend, the wider range gained nothing
+  # (Felix Zimmer's tests, December 2026).
+  upper <- if (is.null(min_sample_size) || is.null(max_sample_size)) {
+    max(stage_1$max, min(max_n, 16 * stage_1$max))
+  } else {
+    stage_1$max
+  }
   search <- run_mlpwr_search(
     evaluator = evaluator,
-    boundaries = c(stage_1$min, stage_1$max),
+    boundaries = c(stage_1$min, upper),
     target_performance = target_performance,
     mean_or_assurance = mean_or_assurance,
     n_reps_per = n_reps_per,
@@ -111,6 +124,7 @@ calculate_mlpwr <- function(
     closing_check = TRUE,
     stage_1_track = stage_1$track,
     start_range = c(stage_1$min, stage_1$max),
+    learning_curve_trend = TRUE,
     value_on_error = evaluator$value_on_error %||% value_on_error,
     ...
   )
@@ -331,6 +345,7 @@ run_mlpwr_search <- function(
   stage_1_track = NULL,
   start_range = NULL,
   value_on_error = NULL,
+  learning_curve_trend = FALSE,
   ...
 ) {
   use_smooth <- isTRUE(smooth) && mlpwr_has_all_designs_hook()
@@ -359,7 +374,16 @@ run_mlpwr_search <- function(
   }
 
   start_range <- start_range %||% boundaries
+  # With learning_curve_trend (method = "mlpwr"), a Gaussian-process trend
+  # shaped like a learning curve, a + b / sqrt(n),
+  # instead of a constant. With a constant trend the GP's prediction falls
+  # back to the mean of the designs away from them, so between and beyond
+  # noisy designs it can predict a flat or falling curve; the learning-curve
+  # trend keeps the prediction rising towards a ceiling.
   extra <- list()
+  if (isTRUE(learning_curve_trend)) {
+    extra$control <- list(formula = ~ I(V1^-0.5))
+  }
   if (!identical(as.numeric(start_range), as.numeric(boundaries)) &&
     is.null(stage_1_track) && use_smooth) {
     # start_range exists from mlpwr 1.2.0.9001 on (the hook's version).
