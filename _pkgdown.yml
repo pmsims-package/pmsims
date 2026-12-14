@@ -76,6 +76,18 @@ reference:
       - simulate_survival
       - simulate_custom
 
+  - title: Components for simulate_custom()
+    desc: >
+      Built-in data generators, models and metrics, and a data generator
+      built from a dataset, for use in `simulate_custom()`.
+    contents:
+      - pmsims_data
+      - pmsims_data_from
+      - pmsims_model
+      - pmsims_metric
+      - pmsims_predict
+      - pmsims_max_performance
+
   - title: Example results
     contents:
       - precomputed
