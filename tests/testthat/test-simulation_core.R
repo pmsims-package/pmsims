@@ -169,7 +169,9 @@ test_that("adaptive_status stops the search only at max_n, clearly below target"
   expect_null(adaptive_status(exhausted, 0.9))
 })
 
-test_that("simulate_custom stops at max_n when the target is out of reach", {
+test_that("simulate_custom stops when the target is out of reach", {
+  # Stage 1 applies the curve engine's out-of-reach rules, so it stops below
+  # max_n with status "unreachable" (the fitted ceiling is below the target).
   fc <- fake_curve_components(ceiling = 0.85)
   set.seed(3)
   expect_warning(
@@ -186,18 +188,18 @@ test_that("simulate_custom stops at max_n when the target is out of reach", {
       method = "mlpwr",
       max_n = 5000
     )),
-    "No sample size up to"
+    "unreachable"
   )
-  expect_identical(res$status, "not_bracketed")
+  expect_identical(res$status, "unreachable")
   expect_true(is.na(res$min_n))
   expect_type(res$min_n, "double")
   expect_output(print(res), "Not found")
   expect_error(plot(res), "search stopped")
 })
 
-test_that("an unreachable target without max_n stops at the default max_n", {
-  # The mlpwr engine's stage 1 has no plateau stop, so the ladder climbs to
-  # the default max_n and reports the target as not bracketed.
+test_that("an unreachable target without max_n stops before the default max_n", {
+  # The mlpwr engine's stage 1 has no plateau stop, but its out-of-reach rules
+  # stop it long before the default max_n (1e6).
   fc <- fake_curve_components(ceiling = 0.85)
   set.seed(3)
   expect_warning(
@@ -213,9 +215,10 @@ test_that("an unreachable target without max_n stops at the default max_n", {
       progress = FALSE,
       method = "mlpwr"
     )),
-    "No sample size up to"
+    "unreachable"
   )
-  expect_identical(res$status, "not_bracketed")
+  expect_identical(res$status, "unreachable")
+  expect_lt(max(res$diagnostics$bounds), 1e5)
 })
 
 test_that("simulate_custom flags an answer that fails the check", {
@@ -297,7 +300,8 @@ test_that("the last rung of the ladder is max_n", {
     n_reps_total = 500,
     target_performance = 0.9,
     mean_or_assurance = "mean",
-    max_n = 5000
+    max_n = 5000,
+    reach_rule = "none"
   )
   expect_identical(b$stop_reason, "max_n_reached")
   expect_identical(max(vapply(b$track, `[[`, numeric(1), "n")), 5000)

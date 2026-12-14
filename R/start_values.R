@@ -180,6 +180,12 @@ adaptive_startvalues <- function(
 #'   search with `stop_reason = "max_n_reached"`.
 #' @param evaluator Optional evaluator from `new_evaluator()`. When `NULL`, one
 #'   is created from the data, model and metric functions.
+#' @param reach_rule How the ladder decides, while every sample size tried is
+#'   below the target, that the target is out of reach and stops.
+#'   `"curve"` (default) uses the learning-curve engine's rules
+#'   (R/curve_search_rules.R) on the ladder's replicates, so that every engine
+#'   stops for the same reasons; `"none"` never stops early. The stop is reported in
+#'   `reach_status`, and the engines then end without a search.
 #'
 #' @return A list containing lower and upper sample-size bounds, the associated
 #'   performance summaries, and the search trace. Each element of `track` also
@@ -217,9 +223,11 @@ calculate_adaptive_bounds <- function(
   cores = 20,
   verbose = FALSE,
   max_n = 1e6,
-  evaluator = NULL
+  evaluator = NULL,
+  reach_rule = c("curve", "none")
 ) {
   vcat <- function(...) if (verbose) message(sprintf(...))
+  reach_rule <- match.arg(reach_rule)
 
   # Replicates come from the shared evaluator (R/simulation_core.R), so this
   # stage scores models exactly as the main search does -- a fresh test set
@@ -312,6 +320,7 @@ calculate_adaptive_bounds <- function(
   # Replicate values are cached per sample size so that refining a sample size
   # adds replications rather than discarding the ones already paid for.
   cache <- new.env(parent = emptyenv())
+  failed_cache <- new.env(parent = emptyenv())
   budget <- n_reps_total
 
   cache_key <- function(n) format(n, scientific = FALSE)
@@ -324,7 +333,12 @@ calculate_adaptive_bounds <- function(
   evaluate_at <- function(n, reps) {
     have <- cached_vals(n)
     if (length(have) < reps) {
-      have <- c(have, draw_reps(n, reps - length(have)))
+      new <- draw_reps(n, reps - length(have))
+      failed_cache[[cache_key(n)]] <- c(
+        failed_cache[[cache_key(n)]],
+        attr(new, "failed") %||% rep(FALSE, length(new))
+      )
+      have <- c(have, new)
       cache[[cache_key(n)]] <- have
     }
     summarise_vals(have[seq_len(min(reps, length(have)))], n)
@@ -383,6 +397,62 @@ calculate_adaptive_bounds <- function(
 
   stop_reason <- "budget_exhausted"
   max_achievable_perf <- NA_real_
+  reach_status <- NULL
+
+  # -- Out-of-reach stop ------------------------------------------------------
+  # Without one, an unreachable target doubles on to max_n, which for slow
+  # models means hours. The plateau check below judged "flat" against a fixed
+  # tolerance (plateau_tol) on the metric's own scale: too lax near a CSSE
+  # target (-0.0025 for a slope of 0.95) and arbitrary for other metrics.
+  # These rules are free of the metric's scale.
+  #
+  # The learning-curve engine's own rules, applied to the ladder's
+  # replicates. The context below gives them the ladder's state under the
+  # names they expect (see R/curve_search_rules.R).
+  reach_ctx <- new.env(parent = environment())
+  local(
+    {
+      makeActiveBinding("store", function() {
+        keys <- ls(cache)
+        list(
+          y = mget(keys, envir = cache),
+          failed = mget(keys, envir = failed_cache)
+        )
+      }, environment())
+      makeActiveBinding("used", function() n_reps_total - budget, environment())
+      sorted_y <- function() {
+        ns <- as.numeric(names(store$y))
+        o <- order(ns)
+        list(n = ns[o], y = store$y[o], failed = store$failed[names(store$y)[o]])
+      }
+      crit_fit <- criterion_function(mean_or_assurance, type = 8L)
+      target <- target_performance
+      a_max <- metric_maximum(attr(metric_function, "metric", exact = TRUE))
+      hi_limit <- max_n
+      hi_name <- "max_n"
+      reps_precise <- 4L * as.integer(n_reps_per)
+      boot_reps <- 200L
+    },
+    envir = reach_ctx
+  )
+  reach_ctx$add <- function(n, reps) {
+    before <- length(cached_vals(n))
+    evaluate_at(n, before + as.integer(min(reps, budget)))
+    budget <<- budget - (length(cached_vals(n)) - before)
+    invisible(n)
+  }
+  reach_rules <- NULL
+
+  reach_stop <- function(n_next) {
+    if (is.null(reach_rules)) {
+      reach_ctx$first_n <- min(vapply(track, `[[`, numeric(1), "n"))
+      reach_rules <<- curve_search_rules(reach_ctx)
+    }
+    pts <- reach_rules$summarise_points()
+    f <- if (sum(pts$usable) >= 3L) reach_rules$fit_points(pts) else NULL
+    reach_rules$reach_check(pts, f, n_next) %||%
+      reach_rules$stall_check(pts, n_next)
+  }
 
   # -- Optional large-sample pre-check --------------------------------------
   if (isTRUE(large_perf_check)) {
@@ -435,6 +505,20 @@ calculate_adaptive_bounds <- function(
       }
       n_up <- min(n_up, max_n)
       push(assess(n_up))
+      # As in the curve engine's pilot, only while no sample size has met
+      # the target: one within noise of it ("uncertain") is not a sign that
+      # the target is out of reach, and the next rung usually brackets it.
+      perf_so_far <- vapply(track, `[[`, numeric(1), "performance")
+      if (!identical(reach_rule, "none") &&
+        !any(perf_so_far >= target_performance)) {
+        hit <- reach_stop(min(2 * n_up, max_n))
+        if (!is.null(hit)) {
+          stop_reason <- hit$reason
+          reach_status <- hit$status
+          max_achievable_perf <- hit$status$max_achievable_perf %||% NA_real_
+          break
+        }
+      }
     } else if (!have_call("below")) {
       n_next <- max(1, floor(n_down / 2))
       if (n_next == n_down) {
@@ -502,6 +586,7 @@ calculate_adaptive_bounds <- function(
     max_sample_size_perf = perf_at(upper_n),
     max_achievable_perf = max_achievable_perf,
     stop_reason = stop_reason,
+    reach_status = reach_status,
     iterations = length(track),
     reps_used = n_reps_total - budget,
     max_iter = max_iter,
