@@ -161,6 +161,16 @@ new_evaluator <- function(
   cores = 1L
 ) {
   model <- attr(model_function, "model", exact = TRUE)
+  # A data generator can supply its test sets from a separate function, so
+  # that test and training rows never coincide (pmsims_data_from() samples
+  # them from disjoint parts of a synthetic pool). Otherwise both come from
+  # data_function.
+  test_data_function <- attr(
+    data_function,
+    "test_data_function",
+    exact = TRUE
+  ) %||%
+    data_function
   counters <- new.env(parent = emptyenv())
   log <- new.env(parent = emptyenv())
   log$rows <- list()
@@ -171,7 +181,7 @@ new_evaluator <- function(
     value <- withCallingHandlers(
       tryCatch(
         {
-          test_data <- data_function(test_n)
+          test_data <- test_data_function(test_n)
           train_data <- data_function(n)
           fit <- model_function(train_data)
           metric_function(test_data, fit, model)
@@ -361,28 +371,42 @@ verify_sample_size <- function(
 
 # Metric names for which a smaller value is better. The search engines assume
 # larger is better (mlpwr's goodvals = "high", and assurance as the 20th
-# percentile), so these cannot be searched correctly yet.
+# percentile), so simulate_custom() searches these on the negated scale and
+# translates the result back (see negate_metric()).
 lower_is_better_metrics <- c("calibration_in_the_large", "brier_score", "ibs")
 
-check_metric_direction <- function(metric) {
-  if (
-    length(metric) == 1L &&
-      !is.na(metric) &&
-      metric %in% lower_is_better_metrics
-  ) {
-    stop(
-      sprintf(
-        paste(
-          "Metric '%s' is better when smaller, but the sample-size search",
-          "assumes larger is better, so it would return a wrong answer.",
-          "This metric is not supported as a search target yet."
-        ),
-        metric
-      ),
-      call. = FALSE
-    )
+# Whether larger values of a metric are better: attr(metric_function,
+# "higher_is_better") when set, else FALSE for the metrics above, else TRUE.
+metric_higher_is_better <- function(metric_function) {
+  declared <- attr(metric_function, "higher_is_better", exact = TRUE)
+  if (!is.null(declared)) {
+    if (!is.logical(declared) || length(declared) != 1L || is.na(declared)) {
+      cli::cli_abort(
+        "{.code attr(metric_function, \"higher_is_better\")} must be TRUE or FALSE."
+      )
+    }
+    return(declared)
   }
-  invisible(TRUE)
+  metric <- attr(metric_function, "metric", exact = TRUE)
+  !(length(metric) == 1L &&
+    !is.na(metric) &&
+    metric %in% lower_is_better_metrics)
+}
+
+# A metric whose values are negated, so that larger is better for the search.
+# Messages describe values on the original scale.
+negate_metric <- function(metric_function) {
+  force(metric_function)
+  negated <- function(test_data, fit, model) {
+    -metric_function(test_data, fit, model)
+  }
+  for (a in c("metric", "outcome", "builtin")) {
+    attr(negated, a) <- attr(metric_function, a, exact = TRUE)
+  }
+  describe <- describe_value(metric_function)
+  attr(negated, "describe") <- function(x) describe(-x)
+  attr(negated, "negated") <- TRUE
+  negated
 }
 
 # Number of threads for ranger fits and predictions: the `pmsims.threads`

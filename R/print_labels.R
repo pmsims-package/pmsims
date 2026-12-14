@@ -167,7 +167,14 @@ pmsims_metric_label <- function(metric, outcome = NULL) {
 #'   and `"<="` where the console cannot render the mathematical glyphs.
 #' @keywords internal
 #' @noRd
-pmsims_metric_operator <- function(metric, target = NULL) {
+pmsims_metric_operator <- function(
+  metric,
+  target = NULL,
+  higher_is_better = NULL
+) {
+  if (isFALSE(higher_is_better)) {
+    return(cli::symbol$leq)
+  }
   key <- tolower(as.character(metric %||% "")[1])
 
   if (key %in% c("brier", "brier_score", "ibs", "rmse", "mse", "mae")) {
@@ -206,6 +213,73 @@ pmsims_metric_operator <- function(metric, target = NULL) {
 #' @return A single character label, or `NULL` when `model` is absent.
 #' @keywords internal
 #' @noRd
+# A custom model, with its name when it has one.
+# "Custom", with a name when there is one: the model's "model" attribute, else
+# the name the function was passed under.
+pmsims_custom_label <- function(model, name = NULL) {
+  if (pmsims_is_present(model) && !identical(model, "custom")) {
+    sprintf("Custom (%s)", model)
+  } else if (pmsims_is_present(name) && !is.na(name[1])) {
+    sprintf("Custom (%s)", name[1])
+  } else {
+    "Custom"
+  }
+}
+
+# Rows describing a dataset or custom data generator (see
+# describe_data_source()). Built-in generators are described by the scenario
+# fields instead.
+pmsims_data_source_fields <- function(source, name = NULL) {
+  if (!is.list(source) || is.null(source$type)) {
+    return(list())
+  }
+  big <- function(v) format(v, big.mark = ",", scientific = FALSE)
+  switch(
+    source$type,
+    dataset = pmsims_compact(
+      pmsims_field(
+        "Data",
+        if (
+          pmsims_is_present(source$source_rows) &&
+            source$rows_used < source$source_rows
+        ) {
+          sprintf(
+            "Synthetic, from %s complete rows of %s",
+            big(source$rows_used),
+            big(source$source_rows)
+          )
+        } else {
+          sprintf("Synthetic, from a dataset of %s rows", big(source$rows_used))
+        }
+      ),
+      pmsims_field(
+        "Synthetic population",
+        if (pmsims_is_present(source$pool_size)) {
+          sprintf("%s rows", big(source$pool_size))
+        }
+      ),
+      pmsims_field("Predictors", source$predictors)
+    ),
+    custom = pmsims_compact(
+      pmsims_field("Data", pmsims_custom_label(NULL, name)),
+      pmsims_field("Predictors", source$predictors)
+    ),
+    list()
+  )
+}
+
+# "49 to 83", or "125 to unbounded" when the upper limit is infinite.
+pmsims_fmt_interval <- function(ci) {
+  if (length(ci) != 2L || !is.numeric(ci) || !is.finite(ci[1])) {
+    return(NULL)
+  }
+  sprintf(
+    "%s to %s",
+    pmsims_fmt_int(ci[1]),
+    if (is.finite(ci[2])) pmsims_fmt_int(ci[2]) else "unbounded"
+  )
+}
+
 pmsims_model_label <- function(model, outcome = NULL) {
   if (!pmsims_is_present(model)) {
     return(NULL)

@@ -204,3 +204,16 @@ make_minimal_pmsims_object <- function(
     class = "pmsims"
   )
 }
+
+# Continuous data with two predictors and a linear model, for tests of how
+# simulate_custom() records the components it was given.
+custom_components_for_names <- function() {
+  list(
+    data = function(n) {
+      x1 <- stats::rnorm(n)
+      x2 <- stats::rnorm(n)
+      data.frame(y = x1 + x2 + stats::rnorm(n, sd = 1.5), x1 = x1, x2 = x2)
+    },
+    model = function(d) stats::lm(y ~ ., data = d)
+  )
+}

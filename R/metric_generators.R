@@ -1,5 +1,10 @@
 default_metric_generator <- function(metric, data_function) {
-  outcome <- attr(data_function, "outcome")
+  builtin_metric(metric, attr(data_function, "outcome"))
+}
+
+# The built-in metric function `metric` for an outcome type, with its "metric"
+# attribute set.
+builtin_metric <- function(metric, outcome) {
   if (outcome == "binary") {
     if (metric == "auc") {
       metric_function <- binary_auc_metric
@@ -84,6 +89,14 @@ default_metric_generator <- function(metric, data_function) {
 #' @keywords internal
 #' @noRd
 predict_custom <- function(x, y = NULL, fit, model, type = "response") {
+  # Custom models scored by built-in metrics (see wrap_custom_model()).
+  if (inherits(fit, "pmsims_custom_fit")) {
+    if (!is.data.frame(x)) {
+      x <- as.data.frame(x)
+    }
+    return(predict_custom_fit(fit, x, type))
+  }
+
   # Ensure x is data.frame or matrix for predict functions. The matrix gets
   # no row names: none of the predictions use them, and for a reordered test
   # set they would be 30,000 new strings.
@@ -497,15 +510,17 @@ continuous_calib_itl <- function(data, fit, model) {
   y <- data[, "y"]
   x <- data[, names(data) != "y", drop = FALSE]
   y_hat <- predict_custom(x, y, fit, model, type = "response")
-  # The intercept of lm(y ~ 1, offset = y_hat) is the mean residual.
+  # The intercept of lm(y ~ 1, offset = y_hat) is the mean residual. Its
+  # absolute value is returned, as for binary outcomes, so that smaller is
+  # better whichever way the predictions are off.
   if (all(is.finite(y)) && all(is.finite(y_hat))) {
-    return(mean(y - y_hat))
+    return(abs(mean(y - y_hat)))
   }
   slope <- try(stats::lm(y ~ 1, offset = y_hat), silent = TRUE)
   if (inherits(slope, "try-error")) {
     return(NaN)
   } else {
-    return(as.numeric(stats::coef(slope)[1]))
+    return(abs(as.numeric(stats::coef(slope)[1])))
   }
 }
 
@@ -548,7 +563,12 @@ survival_cindex <- function(data, fit, model) {
 #     is not on a log-hazard scale where the calibrated slope is 1. xgboost uses
 #     the same time point as rf so that the two are comparable.
 survival_calib_slope <- function(data, fit, model, eval_time = NULL) {
-  if (model %in% c("coxph", "lasso", "ridge")) {
+  # Custom models give a linear predictor only (see predict_custom_fit()).
+  if (
+    model %in%
+      c("coxph", "lasso", "ridge") ||
+      inherits(fit, "pmsims_custom_fit")
+  ) {
     return(survival_calib_slope_PH(data = data, fit = fit, model = model))
   }
   data <- data[base::order(data$time), ]

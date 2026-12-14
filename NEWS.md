@@ -1,3 +1,74 @@
+# pmsims (development version)
+
+## Mixing built-in and custom components
+
+- `simulate_custom()` now accepts built-in components alongside custom ones,
+  so a custom model can be assessed with built-in data and metrics, or a
+  custom metric with built-in data and models (#111).
+  - New exported constructors `pmsims_data()` (the tuned data generator the
+    wrappers use), `pmsims_model()` and `pmsims_metric()`.
+  - Character shorthand: `model_function = "glm"` and
+    `metric_function = "auc"`.
+  - A new `outcome` argument; otherwise the outcome type is taken from the
+    components or inferred from the data columns.
+  - Built-in metrics score a custom model through its
+    `attr(model_function, "predict")` function, or `predict()`.
+    `pmsims_predict()` gives a custom metric the predictions of a built-in
+    model.
+  - Custom data used with built-in models or metrics are checked up front
+    (outcome columns, 0/1 coding, numeric predictors), with errors naming the
+    problem.
+  - With a built-in penalised or tree-based model and the built-in calibration
+    slope, the search runs on the CSSE scale, as in the wrappers.
+- The optional attributes of custom components are documented in one place,
+  in `?simulate_custom` (#99).
+
+## A dataset in place of a data generator
+
+- New `pmsims_data_from()` builds a data generator from a dataset. It
+  synthesises a large population from the data once with synthpop (a million
+  rows by default), and each replicate samples its training and test sets from
+  disjoint parts of it. Outcome columns are renamed and coded for the built-in
+  models and metrics, incomplete rows are dropped, and factor predictors
+  become indicator columns.
+- `simulate_custom()` also accepts a data frame as `data_function`, a
+  shorthand for `pmsims_data_from()` with the default settings. `test_n` and
+  the search are limited to the pool, and a warning follows if the sample size
+  is a large share of it.
+- New `pmsims_max_performance()` estimates the best performance a model
+  reaches with a very large training set, the bound a target must respect.
+- A data generator can supply test sets from a separate function, through its
+  `"test_data_function"` attribute.
+- The `simulate_custom` article is rewritten around these.
+
+## Printed results
+
+- `print()` now shows the interval for the minimum sample size from the
+  learning curve, as the plot does, and the number of replicates whose model
+  failed to fit or score, with the value they were given and the first error.
+- Results of `simulate_custom()` describe the data: a dataset's size and
+  synthetic population, a custom generator's predictor count, or a built-in
+  generator's settings, as the wrappers show them. Custom components are named
+  after the variables they were passed as, e.g. "Custom (elastic_net)".
+
+## Metrics where smaller is better
+
+- Metrics where smaller is better can now be search targets: the sample size
+  is the smallest at which the metric is at or below the target. This covers
+  the built-in `"brier_score"` and `"calibration_in_the_large"`, and custom
+  metrics with `attr(metric_function, "higher_is_better") <- FALSE`.
+  Previously these were refused. `calibration_in_the_large` for continuous
+  outcomes is now the absolute calibration intercept, as for binary outcomes.
+
+## Custom workflows
+
+- The search's starting values for custom data now use the outcome type and
+  the observed prevalence or event rate. Previously custom binary and survival
+  data were treated as continuous, and a calibration-slope target without
+  `c_statistic` failed in the adaptive start.
+- `simulate_custom()` results record the outcome and which components were
+  built in (`components`), and print a custom model as "Custom".
+
 # pmsims 1.1.1
 
 - On systems where xgboost is built with gcc 16's C++ library (such as CRAN's

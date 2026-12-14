@@ -61,7 +61,6 @@ Imports:
     utils
 Suggests:
     covr,
-    DescTools,
     glmnet (>= 5.0),
     knitr,
     mlbench,

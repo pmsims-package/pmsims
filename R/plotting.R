@@ -119,6 +119,11 @@ plot.pmsims <- function(x, metric_label = NULL, plot = TRUE, ...) {
     dat_obs$y <- to_slope(dat_obs$y)
     dat_pred$y <- to_slope(dat_pred$y)
   }
+  # Metrics where smaller is better were searched as their negative.
+  if (isTRUE(x$negated_scale)) {
+    dat_obs$y <- -dat_obs$y
+    dat_pred$y <- -dat_pred$y
+  }
 
   # Plot annotations
   min_n <- if (!is.null(x$min_n)) as.numeric(x$min_n) else NA_real_
@@ -316,6 +321,17 @@ plot_learning_curve <- function(
     obs$lo <- obs$y - 2 * obs$se
     obs$hi <- obs$y + 2 * obs$se
   }
+  # Metrics where smaller is better were searched as their negative; the
+  # target is already on the metric's own scale.
+  if (isTRUE(x$negated_scale)) {
+    lo <- -obs$hi
+    obs$hi <- -obs$lo
+    obs$lo <- lo
+    obs$y <- -obs$y
+    if (!is.null(fit)) {
+      fit$y <- -fit$y
+    }
+  }
 
   if (!isTRUE(plot)) {
     return(list(observed_data = obs, fitted_curve = fit))
@@ -386,7 +402,13 @@ plot_learning_curve <- function(
       y = sprintf(
         "%s (%s)",
         label,
-        if (identical(moa, "mean")) "mean" else "20th percentile"
+        if (identical(moa, "mean")) {
+          "mean"
+        } else if (isTRUE(x$negated_scale)) {
+          "80th percentile"
+        } else {
+          "20th percentile"
+        }
       ),
       title = "Learning curve",
       subtitle = subtitle
