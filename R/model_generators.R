@@ -332,11 +332,20 @@ default_models <- list(
 
       # ranger survival forest via the x/y interface. The formula interface
       # materialises a model frame that is prohibitively large at the sample
-      # sizes the search reaches, hence save.memory / keep.inbag = FALSE.
+      # sizes the search reaches.
+      #
+      # Two settings keep the cost of a fit close to linear in n; with exact
+      # times and an exhaustive split search it is roughly quadratic (20 min
+      # and 7 GB at n = 4,000 with 20 predictors):
+      #   - times are rounded to a grid (rsf_time_grid()), because every
+      #     terminal node stores a cumulative hazard at every death time;
+      #   - the log-rank split is chosen from 10 random cut points per
+      #     candidate predictor rather than from every observed value.
+      #     ranger does not allow save.memory with this split rule.
       stopifnot(all(c("time", "event") %in% colnames(d)))
 
       x <- d[, !(names(d) %in% c("time", "event")), drop = FALSE]
-      y <- survival::Surv(d$time, d$event)
+      y <- survival::Surv(rsf_time_grid(d$time, d$event), d$event)
 
       fit_rf <- ranger::ranger(
         x = x,
@@ -345,14 +354,16 @@ default_models <- list(
         min.node.size = 30,
         mtry = max(1, floor(ncol(x) / 3)),
         importance = "none",
-        save.memory = TRUE,
+        splitrule = "extratrees",
+        num.random.splits = 10L,
         keep.inbag = FALSE,
         num.threads = pmsims_threads(),
         write.forest = TRUE
       )
 
-      # Carries the training outcome for the out-of-bag recalibration map
-      # fitted in rf_recal_survival() (see R/metric_generators.R).
+      # Carries the training outcome (with the exact times) for the
+      # out-of-bag recalibration map fitted in rf_recal_survival() (see
+      # R/metric_generators.R).
       fit_rf$pmsims_train <- list(time = d$time, event = d$event)
       fit_rf
     },
@@ -601,4 +612,24 @@ print.cv.ranger_tune <- function(x, ...) {
     cat("\nFinal model attached as $model\n")
   }
   invisible(x)
+}
+
+# Times for a random survival forest, rounded up to a grid of at most
+# `n_points` quantiles of the event times.
+#
+# Rounding up keeps the number of events by each grid point exact. Times after
+# the last event move back to it, where they are still at risk. With no more
+# than `n_points` distinct event times the times are returned unchanged.
+rsf_time_grid <- function(time, event, n_points = 100L) {
+  event_times <- time[event == 1]
+  if (length(unique(event_times)) <= n_points) {
+    return(time)
+  }
+  grid <- unique(stats::quantile(
+    event_times,
+    probs = seq_len(n_points) / n_points,
+    type = 1, # observed event times
+    names = FALSE
+  ))
+  grid[pmin(findInterval(time, grid, left.open = TRUE) + 1L, length(grid))]
 }

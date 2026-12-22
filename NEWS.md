@@ -1,3 +1,18 @@
+# pmsims (development version)
+
+- Random survival forests (`simulate_survival(model = "rf")`) are much faster
+  and need far less memory at larger sample sizes. Times are rounded to at most
+  100 quantiles of the event times before fitting, and each log-rank split is
+  chosen from 10 random cut points per candidate predictor (ranger's
+  `splitrule = "extratrees"`) rather than from every observed value. Minimum
+  sample sizes change. With the default calibration slope target they are
+  slightly smaller (about 5% in our comparisons). With a C-index target they
+  can be much smaller (about half in one example), because these forests
+  discriminate slightly better and the C-index rises slowly with sample size.
+  These sample sizes assume the final model uses similar random splits; a
+  forest that searches every split point may need more data. Other models are
+  unchanged.
+
 # pmsims 1.1.1
 
 - On systems where xgboost is built with gcc 16's C++ library (such as CRAN's
