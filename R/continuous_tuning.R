@@ -33,7 +33,7 @@
 #' @param nonlinear_strength Fraction of signal variance carried by the
 #'   nonlinear component (C2/C3 only), in [0, 1). When \code{NULL} (default), the
 #'   complexity-level default is used: C1 = 0, C2 = 0.2, C3 = 0.3, C4 = 0.
-#' @param correlation Common pairwise predictor correlation.  Default = 0.
+#' @param correlation Common pairwise predictor correlation.  Default = 0.3.
 #' @param distribution Global continuous predictor distribution family passed
 #'   to the data generator.  Default = \code{"normal"}.
 #' @param predictor_type \code{"continuous"} (default) or \code{"binary"}.
@@ -56,12 +56,24 @@ continuous_tuning <- function(
   proportion_noise_features,
   complexity = 1,
   nonlinear_strength = NULL,
-  correlation = 0,
+  # ---- shared predictor-generation settings ----------------------------------
+  # These defaults MUST match generate_continuous_data().
+  # check_generator_defaults() (called below) errors out if they drift apart.
+  correlation = 0.3,
   distribution = "normal",
   predictor_type = "continuous",
   binary_prevalence = 0,
+  # --------------------------------------------------------------------------
   n_sim = 100000
 ) {
+  # ---- guard against future default drift ------------------------------------
+  check_generator_defaults(
+    tuner = continuous_tuning,
+    generator = generate_continuous_data,
+    tuner_name = "continuous_tuning",
+    generator_name = "generate_continuous_data"
+  )
+
   # ---- input validation ------------------------------------------------------
   if (!is.numeric(r2) || length(r2) != 1 || r2 <= 0 || r2 >= 1) {
     stop("r2 must be a single numeric value in (0, 1).")

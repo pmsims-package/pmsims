@@ -44,6 +44,54 @@ test_that("continuous_tuning returns sensible beta_signal", {
   expect_equal(tuning[["r2_achieved"]], 0.5, tolerance = 0.03)
 })
 
+test_that("continuous_tuning aligns defaults with generate_continuous_data", {
+  shared <- c(
+    "correlation",
+    "distribution",
+    "predictor_type",
+    "binary_prevalence"
+  )
+  tf <- formals(continuous_tuning)
+  gf <- formals(generate_continuous_data)
+  for (arg in shared) {
+    expect_equal(eval(tf[[arg]]), eval(gf[[arg]]), info = arg)
+  }
+  expect_true(check_generator_defaults(
+    tuner = continuous_tuning,
+    generator = generate_continuous_data,
+    tuner_name = "continuous_tuning",
+    generator_name = "generate_continuous_data"
+  ))
+
+  drifted <- continuous_tuning
+  formals(drifted)$correlation <- 0
+  expect_error(
+    check_generator_defaults(
+      tuner = drifted,
+      generator = generate_continuous_data,
+      tuner_name = "continuous_tuning",
+      generator_name = "generate_continuous_data"
+    ),
+    "Default for 'correlation' differs"
+  )
+
+  set.seed(2024)
+  tuning <- continuous_tuning(
+    r2 = 0.5,
+    candidate_features = 5,
+    proportion_noise_features = 0,
+    n_sim = 50000
+  )
+  dat <- generate_continuous_data(
+    n = 50000,
+    n_signal_parameters = 5,
+    noise_parameters = 0,
+    beta_signal = tuning[["beta_signal"]]
+  )
+  r2_gen <- summary(stats::lm(y ~ ., data = dat))[["r.squared"]]
+  expect_equal(r2_gen, 0.5, tolerance = 0.03)
+})
+
 test_that("survival_tuning achieves target prevalence and c-index", {
   skip_if_not_installed("survival")
   set.seed(123)

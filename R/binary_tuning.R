@@ -323,27 +323,34 @@ binary_tuning <- function(
 }
 
 # Ensure tuning and generation use the same predictor defaults.
-check_generator_defaults <- function() {
+check_generator_defaults <- function(
+  tuner = binary_tuning,
+  generator = generate_binary_data,
+  tuner_name = "binary_tuning",
+  generator_name = "generate_binary_data"
+) {
   shared <- c(
     "correlation",
     "distribution",
     "predictor_type",
     "binary_prevalence"
   )
-  tf <- formals(binary_tuning)
-  gf <- formals(generate_binary_data)
+  tf <- formals(tuner)
+  gf <- formals(generator)
   for (a in shared) {
     tv <- tryCatch(eval(tf[[a]]), error = function(e) NULL)
     gv <- tryCatch(eval(gf[[a]]), error = function(e) NULL)
     if (!isTRUE(all.equal(tv, gv))) {
       stop(sprintf(
         paste0(
-          "Default for '%s' differs between binary_tuning() (%s) and ",
-          "generate_binary_data() (%s). Align them so tuned parameters ",
+          "Default for '%s' differs between %s() (%s) and ",
+          "%s() (%s). Align them so tuned parameters ",
           "are valid for the generated data."
         ),
         a,
+        tuner_name,
         format(tv),
+        generator_name,
         format(gv)
       ))
     }
