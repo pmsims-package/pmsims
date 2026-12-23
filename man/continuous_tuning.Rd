@@ -10,7 +10,7 @@ continuous_tuning(
   proportion_noise_features,
   complexity = 1,
   nonlinear_strength = NULL,
-  correlation = 0,
+  correlation = 0.3,
   distribution = "normal",
   predictor_type = "continuous",
   binary_prevalence = 0,
@@ -33,7 +33,7 @@ predictor passed to the data generator.  Default = 1.}
 nonlinear component (C2/C3 only), in [0, 1). When \code{NULL} (default), the
 complexity-level default is used: C1 = 0, C2 = 0.2, C3 = 0.3, C4 = 0.}
 
-\item{correlation}{Common pairwise predictor correlation.  Default = 0.}
+\item{correlation}{Common pairwise predictor correlation.  Default = 0.3.}
 
 \item{distribution}{Global continuous predictor distribution family passed
 to the data generator.  Default = \code{"normal"}.}
