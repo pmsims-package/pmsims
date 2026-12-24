@@ -104,6 +104,12 @@
 #' `"not_bracketed"`) when the crossing is very likely beyond `max_n`. These
 #' stops extrapolate the fitted curve and should be read as heuristics.
 #'
+#' Very small samples can behave erratically: xgboost, for example, stops
+#' after a few rounds and predicts nearly the same risk for everyone. When the
+#' curve cannot follow both the smallest sample sizes and the larger ones, the
+#' smallest are left out of the fit (listed in `diagnostics$curve$excluded_n`)
+#' and the answer is never placed among them.
+#'
 #' The answer is a median-unbiased estimate of where the criterion reaches the
 #' target. The
 #' interval in `diagnostics$curve$n_ci` reflects Monte Carlo error given the
@@ -111,7 +117,9 @@
 #' (`diagnostics$crosscheck_n`) is reported alongside, and flagged when it
 #' differs by more than 10%. The verification of the answer has limited power
 #' for skewed metrics such as CSSE: passing it does not show that the target
-#' is met.
+#' is met. `verification$exceeds_target` is `TRUE`, with a message, when the
+#' verification is clearly better than the target, which suggests that `min_n`
+#' is larger than needed.
 #'
 #' @section Random numbers:
 #' Each simulation replicate runs on its own random-number stream, derived from
@@ -618,6 +626,24 @@ check_result <- function(
       cli::cli_alert_warning(paste(
         "The sample size is poorly determined: its interval is",
         "{ci_text(search$curve$n_ci)}."
+      ))
+    }
+    left_out <- search$curve$excluded_n
+    if (length(left_out)) {
+      cli::cli_alert_info(paste(
+        "Sample sizes up to {max(left_out)} were left out of the learning",
+        "curve: the model behaves erratically there, and the curve could not",
+        "follow both them and the larger sizes."
+      ))
+    }
+    if (
+      isTRUE(verification$exceeds_target) &&
+        is.na(search$at_bound %||% NA_character_)
+    ) {
+      cli::cli_alert_warning(paste(
+        "Simulating n = {min_n} again gave {describe(verification$performance)},",
+        "clearly better than the target {describe(target_performance)}, so",
+        "this sample size may be larger than needed."
       ))
     }
     if (isTRUE(search$crosscheck_disagrees)) {
