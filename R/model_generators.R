@@ -251,13 +251,18 @@ default_models <- list(
       x <- d[, -1, drop = FALSE]
       y <- d[, 1]
 
-      ranger::ranger(
+      fit_rf <- ranger::ranger(
         x = x,
         y = y,
         mtry = max(1, floor(ncol(x) / 3)),
         num.trees = 300L,
         num.threads = nthreads
       )
+
+      # Training outcome for the out-of-bag recalibration (see
+      # rf_recal_continuous() in metric_generators.R).
+      fit_rf$pmsims_train <- list(y = y)
+      fit_rf
     },
     xgboost = function(
       d,
