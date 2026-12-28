@@ -393,3 +393,81 @@ test_that("survival calibration slope depends on the model, not the metric name"
   expect_equal(survival_calib_slope(test, fit, "coxph"), cox_slope)
   expect_equal(survival_csse(test, fit, "coxph"), -(1 - cox_slope)^2)
 })
+
+# Out-of-bag recalibration of the continuous random forest --------------------
+
+rf_test_data <- function(n, p = 10, r2 = 0.6, seed = 1) {
+  set.seed(seed)
+  x <- matrix(stats::rnorm(n * p), n, p)
+  signal <- as.numeric(x %*% rep(1, p)) / sqrt(p)
+  y <- sqrt(r2) * signal + sqrt(1 - r2) * stats::rnorm(n)
+  data.frame(y = y, x)
+}
+
+test_that("the default continuous forest carries its training outcome", {
+  skip_if_not_installed("ranger")
+  d <- rf_test_data(200)
+  fit <- default_models$continuous$rf(d)
+  expect_identical(fit$pmsims_train$y, d$y)
+  rc <- rf_recal_continuous(fit)
+  expect_named(rc, c("a", "b"))
+  expect_gt(rc$b, 0)
+})
+
+test_that("recalibration brings the continuous forest's slope close to 1", {
+  skip_if_not_installed("ranger")
+  train <- rf_test_data(400, seed = 2)
+  test <- rf_test_data(20000, seed = 3)
+  fit <- default_models$continuous$rf(train)
+
+  raw_fit <- fit
+  raw_fit$pmsims_train <- NULL
+  raw <- continuous_calib_slope(test, raw_fit, "rf")
+  recal <- continuous_calib_slope(test, fit, "rf")
+
+  # A raw forest at high R-squared shrinks its predictions: slope above 1.
+  expect_gt(raw, 1.05)
+  expect_lt(abs(recal - 1), abs(raw - 1))
+  expect_lt(abs(recal - 1), 0.08)
+
+  # The map is linear with a positive slope: ranking is unchanged.
+  x <- test[, names(test) != "y", drop = FALSE]
+  expect_equal(
+    stats::cor(
+      predict_custom(x, fit = raw_fit, model = "rf"),
+      predict_custom(x, fit = fit, model = "rf")
+    ),
+    1
+  )
+})
+
+test_that("the continuous forest is left alone when the map is unusable", {
+  skip_if_not_installed("ranger")
+  d <- rf_test_data(100, seed = 4)
+  fit <- default_models$continuous$rf(d)
+
+  # No training outcome: raw forest.
+  no_hook <- fit
+  no_hook$pmsims_train <- NULL
+  expect_null(rf_recal_continuous(no_hook))
+
+  # Out-of-bag predictions that run against the outcome: slope not positive.
+  reversed <- fit
+  reversed$predictions <- -fit$pmsims_train$y
+  expect_null(rf_recal_continuous(reversed))
+
+  # Constant out-of-bag predictions, too few pairs, mismatched lengths.
+  flat <- fit
+  flat$predictions <- rep(0, length(fit$predictions))
+  expect_null(rf_recal_continuous(flat))
+  short <- fit
+  short$predictions[-(1:10)] <- NaN
+  expect_null(rf_recal_continuous(short))
+  wrong <- fit
+  wrong$pmsims_train <- list(y = d$y[-1])
+  expect_null(rf_recal_continuous(wrong))
+
+  # A probability forest is not handled here.
+  b <- data.frame(y = as.integer(d$y > 0), d[, -1])
+  expect_null(rf_recal_continuous(default_models$binary$rf(b)))
+})

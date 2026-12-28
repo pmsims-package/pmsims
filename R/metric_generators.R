@@ -218,7 +218,16 @@ predict_custom <- function(x, y = NULL, fit, model, type = "response") {
 
       # Regression / single numeric prediction
       if (is.numeric(preds) && is.vector(preds)) {
-        return(as.numeric(preds))
+        y_hat <- as.numeric(preds)
+
+        # Out-of-bag recalibration, as for the probability forest above. The
+        # map is linear with a positive slope, so the ranking of predictions
+        # is unchanged.
+        rc <- rf_recal_continuous(fit)
+        if (!is.null(rc)) {
+          y_hat <- rc$a + rc$b * y_hat
+        }
+        return(y_hat)
       }
 
       stop("rf (ranger): unsupported prediction structure.")
@@ -837,13 +846,23 @@ ipcw_auc_at_time <- function(data, marker, eval_time) {
 # A target of |slope - 1| <= 0.1 is therefore unreachable at ANY n, and a search
 # that keeps doubling n looking for it will never terminate.
 #
+# A regression forest has the same problem in another form. Averaging shrinks
+# its predictions toward the mean, which pushes the slope above 1; fitting
+# noise pushes it below 1. Which effect wins depends on the signal strength, so
+# the raw slope is below 1 at low R-squared and above 1 at high R-squared, and
+# stays above 1 at very large n. Measured with 10 predictors at n = 400: slope
+# 0.72 at R-squared 0.1, 0.99 at 0.3 and 1.15 at 0.6; at n = 25,600 and
+# R-squared 0.6 it is still 1.05. The squared distance from 1 is then smallest
+# where the two errors happen to cancel, and the minimum sample size falls and
+# rises again as R-squared increases.
+#
 # The fix is to split the forest into (a) a ranking function and (b) a
 # calibration map, and fit the map on OUT-OF-BAG training predictions. ranger
-# returns these for free -- fit$predictions for probability forests,
-# fit$survival for survival forests -- so this costs no extra model fits and
-# uses no test data. The recalibrated forest then behaves like the regression
-# models: its slope is below/around 1 at small n (the map is itself estimated
-# from finite data) and tightens on 1 as n grows.
+# returns these for free -- fit$predictions for probability and regression
+# forests, fit$survival for survival forests -- so this costs no extra model
+# fits and uses no test data. The recalibrated forest then behaves like the
+# regression models: its slope is below/around 1 at small n (the map is itself
+# estimated from finite data) and tightens on 1 as n grows.
 #
 # REQUIRED HOOK
 #
@@ -851,8 +870,9 @@ ipcw_auc_at_time <- function(data, marker, eval_time) {
 # metric function only receives (test_data, fit, model). The training outcome
 # must therefore be carried on the fit. Add one line to the model function:
 #
-#   binary:    fit$pmsims_train <- list(y = d[["y"]])
-#   survival:  fit$pmsims_train <- list(time = d$time, event = d$event)
+#   binary:      fit$pmsims_train <- list(y = d[["y"]])
+#   continuous:  fit$pmsims_train <- list(y = d[["y"]])
+#   survival:    fit$pmsims_train <- list(time = d$time, event = d$event)
 #
 # If the hook is absent every function below returns NULL and predictions fall
 # back to the raw, uncalibrated forest -- i.e. exactly the current behaviour.
@@ -1032,6 +1052,50 @@ rf_recal_binary <- function(fit) {
   }
 
   list(a = cf[1], b = cf[2])
+}
+
+# Linear recalibration map from OOB predictions of a regression forest.
+#
+# The map is used only when its slope is positive. At low R-squared and small n
+# the OOB predictions can be unrelated to the outcome, and the fitted slope is
+# then zero or negative: applying it would flatten or reverse the predictions.
+# In that case the raw forest is returned unchanged.
+rf_recal_continuous <- function(fit) {
+  if (!inherits(fit, "ranger") || !identical(fit$treetype, "Regression")) {
+    return(NULL)
+  }
+  tr <- rf_train_outcome(fit)
+  if (is.null(tr) || is.null(tr$y)) {
+    return(NULL)
+  }
+
+  oob <- fit$predictions
+  y <- tr$y
+  if (!is.numeric(oob) || !is.numeric(y) || is.matrix(oob)) {
+    return(NULL)
+  }
+  if (length(oob) != length(y)) {
+    return(NULL)
+  }
+
+  # An observation that was in every tree's sample has no OOB prediction.
+  ok <- is.finite(oob) & is.finite(y)
+  if (sum(ok) < 20L) {
+    return(NULL)
+  }
+  oob <- oob[ok]
+  y <- y[ok]
+  if (stats::sd(oob) < 1e-10 || stats::sd(y) < 1e-10) {
+    return(NULL)
+  }
+
+  b <- continuous_calibration_slope(y, oob)
+  a <- mean(y) - b * mean(oob)
+  if (!is.finite(a) || !is.finite(b) || b <= 0) {
+    return(NULL)
+  }
+
+  list(a = a, b = b)
 }
 
 # Cloglog recalibration map at t*, from OOB survival predictions.

@@ -1,3 +1,22 @@
+# pmsims (development version)
+
+- `simulate_continuous()` with `model = "rf"` now recalibrates the random
+  forest's predictions using its out-of-bag predictions, as `simulate_binary()`
+  and `simulate_survival()` already do. A regression forest shrinks its
+  predictions toward the mean and also fits noise, so its calibration slope was
+  below 1 for a low maximum achievable R-squared and above 1 for a high one,
+  and stayed above 1 in very large samples. The minimum sample size for a
+  calibration slope target therefore fell and then rose as R-squared increased,
+  was smallest where the two errors cancelled, and could not be reached at all
+  for demanding targets. With recalibration the slope converges to 1 and the
+  sample size falls steadily as R-squared rises. **Sample sizes for continuous
+  random forests change, in places by a large factor**: for 10 predictors and a
+  target slope of 0.85 we found about 2,100 instead of 7,100 at R-squared 0.1,
+  300 instead of 85 at 0.3, and 90 instead of 670 at 0.6. Other models and
+  outcomes are unchanged. The correction is skipped, and the forest used as
+  fitted, when the out-of-bag predictions are not positively related to the
+  outcome.
+
 # pmsims 1.1.1
 
 - On systems where xgboost is built with gcc 16's C++ library (such as CRAN's
