@@ -1,3 +1,22 @@
+# pmsims (development version)
+
+- With `method = "curve"`, sample sizes for models that behave erratically in
+  very small samples are no longer several times too large. The case we found
+  is xgboost with a binary outcome and a calibration slope target of about
+  0.80: the smallest sample size tried could pull the fitted learning curve
+  below all the other results. The smallest sizes are now left out when the
+  curve cannot follow both them and the larger ones. They are listed in
+  `diagnostics$curve$excluded_n`, and the answer is never placed among them.
+  Searches in which nothing is left out give the same answers as before.
+- With `method = "curve"`, the answer is also never placed at or below a
+  sample size where 20% or more of the models failed to fit, below one that
+  meets the target. With an assurance target, an answer whose final check has
+  that many failures is reported as `"not_verified"`. Before, a few xgboost
+  searches gave an answer too small for the model to fit.
+- The check that simulates the answer again now also warns when performance is
+  clearly better than the target, so the sample size may be larger than needed
+  (`verification$exceeds_target`). It uses replicates that were already run.
+
 # pmsims 1.1.1
 
 - On systems where xgboost is built with gcc 16's C++ library (such as CRAN's

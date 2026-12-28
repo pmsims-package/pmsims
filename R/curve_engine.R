@@ -23,6 +23,12 @@
 #   such limits, the fit chose c near 0 and ceilings above what is possible.
 # - Points where 20% or more of replicates failed are left out of the fit: the
 #   20th percentile there is the fallback value, not a point on the curve.
+# - The smallest sample sizes are left out when the curve cannot follow both
+#   them and the sizes above (see unstable_size()). xgboost on very small
+#   samples stops after a few rounds and gives nearly the same prediction to
+#   everyone, so its calibration slope is far from 1, and jumps close to 1 a
+#   little further up. One such point pulled the curve below all the others
+#   and gave sample sizes several times too large.
 # - Batches land on an existing sample size within 7%, so replicates
 #   accumulate there and each point's summary gets more precise.
 # - Points are weighted smoothly by their distance (on the log scale) from the
@@ -47,6 +53,12 @@ metric_maximum <- function(metric) {
 
 # Points where this share of replicates or more failed are left out of the fit.
 curve_max_failed <- 0.2
+
+# How badly the curve may miss the points above the smallest one before that
+# one is left out: a mean squared distance of 9, i.e. about 3 standard errors.
+# Chosen by refitting 31,759 stored searches: it corrected the xgboost cases
+# and changed 1% or fewer of the answers for other models.
+curve_max_misfit <- 9
 
 # Grid of exponents c searched by fit_learning_curve().
 curve_c_grid <- exp(seq(log(0.25), log(2.5), length.out = 40))
@@ -104,6 +116,69 @@ curve_crossing <- function(fit, target) {
     return(0)
   }
   (fit$b / (fit$a - target))^(1 / fit$c)
+}
+
+# Weights by distance from the predicted crossing: Gaussian on log n with an
+# SD of log(3), so a point 3x away keeps about 60% of its weight.
+curve_kernel <- function(n, near) {
+  if (is.null(near) || !is.finite(near) || near <= 0) {
+    return(rep(1, length(n)))
+  }
+  exp(-0.5 * (log(n / near) / log(3))^2)
+}
+
+# Should the smallest sample size be left out of the fit? Yes when it misses
+# the target, a larger one meets it, and the curve fitted to all of them
+# misses the larger ones by more than Monte Carlo error allows
+# (curve_max_misfit). Points are compared on their own standard errors
+# (`own_se`): the smoothed ones used as fitting weights are themselves
+# distorted by an erratic point. Needs four points: with three or fewer the
+# curve has nothing to disagree with. Returns the size to leave out, or NULL.
+unstable_size <- function(pts, fit, near, target) {
+  p <- pts[pts$usable & pts$stable, ]
+  if (is.null(fit) || nrow(p) < 4L) {
+    return(NULL)
+  }
+  low <- which.min(p$n)
+  above <- p[-low, ]
+  if (p$est[low] >= target || !any(above$est >= target)) {
+    return(NULL)
+  }
+  se <- ifelse(
+    is.finite(above$own_se) & above$own_se > 0,
+    above$own_se,
+    above$se
+  )
+  misfit <- stats::weighted.mean(
+    ((above$est - curve_value(fit, above$n)) / se)^2,
+    curve_kernel(above$n, near)
+  )
+  if (isTRUE(misfit > curve_max_misfit)) p$n[low]
+}
+
+# Largest sample size that was left out of the fit (unstable, or too many
+# failed replicates), missed the target and lies below one that meets it; 0
+# when there is none. The curve says nothing about sizes up to here, so the
+# answer must lie above it.
+lower_limit <- function(pts, target) {
+  fitted <- pts$usable & pts$stable
+  met <- pts$n[fitted & pts$est >= target]
+  out <- pts$n[!fitted & pts$est < target]
+  max(0, out[out < max(0, met)])
+}
+
+# Where the fitted curve crosses the target. When small sizes were left out
+# (lower_limit()), the curve is not trusted below the smallest size it was
+# fitted to: performance can change abruptly in between. A crossing down there
+# is replaced by the smallest fitted size that meets the target.
+stable_crossing <- function(fit, pts, target) {
+  n <- curve_crossing(fit, target)
+  limit <- lower_limit(pts, target)
+  above <- pts[pts$usable & pts$stable & pts$n > limit, ]
+  if (!is.finite(n) || limit == 0 || n >= min(above$n)) {
+    return(n)
+  }
+  min(above$n[above$est >= target])
 }
 
 #' Learning-curve engine
@@ -201,6 +276,7 @@ calculate_curve <- function(
   store$y <- list()
   store$failed <- list()
   used <- 0L
+  near <- NA_real_ # predicted crossing, once the refinement has one
   pb <- if (isTRUE(progress)) {
     cli::cli_progress_bar("Learning-curve search", total = n_reps_total)
   }
@@ -248,9 +324,9 @@ calculate_curve <- function(
   csse_direction <- attr(metric_function, "csse_direction", exact = TRUE)
   internal_csse <- !is.null(csse_direction)
   draw_live <- function() {
-    pts <- summarise_points()
-    f <- if (sum(pts$usable) >= 3L) fit_points(pts)
-    n_now <- if (!is.null(f)) curve_crossing(f, target) else NA_real_
+    pts <- stable_points(near)
+    f <- if (sum(pts$usable & pts$stable) >= 3L) fit_points(pts)
+    n_now <- if (!is.null(f)) stable_crossing(f, pts, target) else NA_real_
     sy <- sorted_y()
     state <- list(
       data = lapply(seq_along(sy$n), function(i) {
@@ -258,7 +334,13 @@ calculate_curve <- function(
       }),
       diagnostics = list(
         curve = if (!is.null(f)) {
-          list(a = f$a, b = f$b, c = f$c, se_factor = attr(pts, "se_factor"))
+          list(
+            a = f$a,
+            b = f$b,
+            c = f$c,
+            se_factor = attr(pts, "se_factor"),
+            excluded_n = pts$n[!pts$stable]
+          )
         } else {
           list(se_factor = attr(pts, "se_factor"))
         }
@@ -303,7 +385,9 @@ calculate_curve <- function(
   }
 
   # Per-point summaries, with standard errors from a smoothed spread model.
-  summarise_points <- function() {
+  # `exclude`: sample sizes left out of the fit as unstable, and so also of
+  # the spread model and the SE factor.
+  summarise_points <- function(exclude = numeric()) {
     sy <- sorted_y()
     reps <- lengths(sy$y)
     est <- vapply(sy$y, crit_fit, numeric(1))
@@ -320,7 +404,8 @@ calculate_curve <- function(
     )
     # Spread of single replicates against n, smoothed on the log-log scale so
     # that weights do not depend on each point's own noisy estimate.
-    use <- is.finite(sd_rep) & sd_rep > 0 & fail < curve_max_failed
+    stable <- !(sy$n %in% exclude)
+    use <- is.finite(sd_rep) & sd_rep > 0 & fail < curve_max_failed & stable
     sd_hat <- if (sum(use) >= 3L) {
       co <- stats::coef(stats::lm(
         log(sd_rep[use]) ~ log(sy$n[use]),
@@ -349,11 +434,27 @@ calculate_curve <- function(
       reps = reps,
       est = unname(est),
       se = unname(se_hat),
+      own_se = unname(inflate * sd_rep / sqrt(reps)),
       fail = unname(fail),
-      usable = unname(fail < curve_max_failed)
+      usable = unname(fail < curve_max_failed),
+      stable = stable
     )
     attr(out, "se_factor") <- inflate
     out
+  }
+
+  # The summaries with unstable small sample sizes marked, one at a time from
+  # the smallest. Judged afresh each time, so a size left out on a few
+  # replicates comes back if more of them show that it fits.
+  stable_points <- function(near) {
+    pts <- summarise_points()
+    repeat {
+      cut <- unstable_size(pts, fit_points(pts, near), near, target)
+      if (is.null(cut)) {
+        return(pts)
+      }
+      pts <- summarise_points(exclude = pts$n[pts$n <= cut])
+    }
   }
 
   ratio_cache <- new.env(parent = emptyenv())
@@ -392,17 +493,10 @@ calculate_curve <- function(
     if (length(ratios) < 3L) 1.4 else stats::median(ratios)
   }
 
-  # Weights by distance from the predicted crossing: Gaussian on log n with an
-  # SD of log(3), so a point 3x away keeps about 60% of its weight.
-  kernel <- function(n, near) {
-    if (is.null(near) || !is.finite(near) || near <= 0) {
-      return(rep(1, length(n)))
-    }
-    exp(-0.5 * (log(n / near) / log(3))^2)
-  }
   fit_points <- function(pts, near = NULL) {
-    p <- pts[pts$usable, ]
-    fit_learning_curve(p$n, p$est, kernel(p$n, near) / p$se^2, a_max = a_max)
+    p <- pts[pts$usable & pts$stable, ]
+    w <- curve_kernel(p$n, near) / p$se^2
+    fit_learning_curve(p$n, p$est, w, a_max = a_max)
   }
 
   # Bootstrap: resample replicates within each n and refit with the same
@@ -425,7 +519,7 @@ calculate_curve <- function(
           if (is.null(f)) {
             c(a = NA_real_, n = NA_real_)
           } else {
-            c(a = f$a, n = curve_crossing(f, target))
+            c(a = f$a, n = stable_crossing(f, bp, target))
           }
         },
         numeric(2)
@@ -820,9 +914,8 @@ calculate_curve <- function(
   # the points around the answer also fix the curve's local slope.
   factors <- c(1, 0.8, 1.25)
   step <- 0L
-  near <- NA_real_
   while (used < n_reps_total) {
-    pts <- summarise_points()
+    pts <- stable_points(near)
     pred <- curve_crossing(fit_points(pts, near), target)
     if (!is.finite(pred)) {
       pred <- curve_crossing(fit_points(pts), target)
@@ -840,9 +933,19 @@ calculate_curve <- function(
     if (length(above) && length(below)) {
       pred <- min(max(pred, min(below) / 2), 2 * max(above))
     }
+    # The curve does not hold among the sizes left out of the fit: look
+    # between the largest of them and the smallest above it that meets the
+    # target.
+    limit <- lower_limit(pts, target)
+    if (pred <= limit) {
+      pred <- sqrt(limit * min(above[above > limit]))
+    }
     near <- pred
     step <- step + 1L
     nxt <- pred * factors[(step - 1L) %% length(factors) + 1L]
+    if (nxt <= limit) {
+      nxt <- pred
+    }
     if (nxt > max(pts$n)) {
       stalled <- stall_check(pts, nxt)
       if (!is.null(stalled)) {
@@ -863,13 +966,13 @@ calculate_curve <- function(
   }
 
   # ---- answer ---------------------------------------------------------------
-  pts <- summarise_points()
+  pts <- stable_points(near)
   f <- fit_points(pts, near)
   if (is.null(f)) {
     # No curve (fewer than two usable sample sizes, e.g. min_sample_size ==
     # max_sample_size): return the smallest observed n that meets the target,
     # which check_result() then verifies.
-    met <- pts$n[pts$usable & pts$est >= target]
+    met <- pts$n[pts$usable & pts$stable & pts$est >= target]
     if (length(met)) {
       out <- curve_output(
         store,
@@ -887,9 +990,15 @@ calculate_curve <- function(
       return(out)
     }
   }
-  n_star <- curve_crossing(f, target)
+  n_star <- stable_crossing(f, pts, target)
   bf <- bootstrap_fit(pts, if (is.finite(n_star)) n_star else near)
   ci <- stats::quantile(bf[, "n"], c(0.025, 0.975), na.rm = TRUE, names = FALSE)
+  limit <- lower_limit(pts, target)
+  if (is.finite(n_star) && limit > 0 && curve_crossing(f, target) < n_star) {
+    # The answer is the smallest size simulated above those left out, so the
+    # true one can be anywhere down to the largest of them.
+    ci[1] <- min(ci[1], limit)
+  }
   if (!is.finite(n_star)) {
     status <- stop_status(
       pts,
@@ -991,7 +1100,7 @@ calculate_curve <- function(
 #   with near_ceiling or crosscheck_disagrees is the case to look at.
 answer_flags <- function(fit, pts, n_star, ci, reps, target) {
   gain <- curve_value(fit, 2 * n_star) - curve_value(fit, n_star)
-  p <- pts[pts$usable, ]
+  p <- pts[pts$usable & pts$stable, ]
   nearest <- which.min(abs(log(p$n / n_star)))
   se_star <- p$se[nearest] * sqrt(p$reps[nearest] / reps)
   iso_n <- isotonic_crossing(p$n, p$est, p$reps, target)
@@ -1120,7 +1229,8 @@ curve_output <- function(
           n_ci = ci,
           replicates = used,
           points = nrow(pts),
-          se_factor = attr(pts, "se_factor")
+          se_factor = attr(pts, "se_factor"),
+          excluded_n = pts$n[!pts$stable]
         )
       }
     )

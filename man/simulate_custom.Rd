@@ -151,6 +151,12 @@ ceiling \eqn{a} is below it; the search also stops (status
 \code{"not_bracketed"}) when the crossing is very likely beyond \code{max_n}. These
 stops extrapolate the fitted curve and should be read as heuristics.
 
+Very small samples can behave erratically: xgboost, for example, stops
+after a few rounds and predicts nearly the same risk for everyone. When the
+curve cannot follow both the smallest sample sizes and the larger ones, the
+smallest are left out of the fit (listed in \code{diagnostics$curve$excluded_n})
+and the answer is never placed among them.
+
 The answer is a median-unbiased estimate of where the criterion reaches the
 target. The
 interval in \code{diagnostics$curve$n_ci} reflects Monte Carlo error given the
@@ -158,7 +164,9 @@ learning-curve shape, not uncertainty about the shape; a shape-free check
 (\code{diagnostics$crosscheck_n}) is reported alongside, and flagged when it
 differs by more than 10\%. The verification of the answer has limited power
 for skewed metrics such as CSSE: passing it does not show that the target
-is met.
+is met. \code{verification$exceeds_target} is \code{TRUE}, with a message, when the
+verification is clearly better than the target, which suggests that \code{min_n}
+is larger than needed.
 }
 \section{Random numbers}{
 

@@ -267,7 +267,9 @@ mlpwr_results_to_dataframe <- function(dat, aggregate = TRUE, aggregate_fun) {
 # each simulated sample size (point size = replicates, bars = +/- 2 SE), the
 # fitted learning curve, the target, and the answer with its interval and the
 # shape-free cross-check. Also works when the search stopped without an
-# answer, where it shows where the curve levels off.
+# answer, where it shows where the curve levels off. Sample sizes left out of
+# the fit as unstable are named in the caption, not drawn: their values can be
+# so far off that the rest of the plot would be flat.
 plot_learning_curve <- function(
   x,
   metric_label = NULL,
@@ -290,7 +292,9 @@ plot_learning_curve <- function(
       )
     })
   )
-  ns <- exp(seq(log(min(obs$n) / 1.2), log(max(obs$n) * 1.2), length.out = 200))
+  obs$excluded <- obs$n %in% curve$excluded_n
+  shown <- obs$n[!obs$excluded]
+  ns <- exp(seq(log(min(shown) / 1.2), log(max(shown) * 1.2), length.out = 200))
   fit <- if (!is.null(curve$a)) {
     data.frame(n = ns, y = curve$a - curve$b * ns^(-curve$c))
   }
@@ -341,6 +345,14 @@ plot_learning_curve <- function(
     }
 
   x_breaks <- log_axis_breaks(range(ns))
+  left_out <- obs$n[obs$excluded]
+  caption <- if (length(left_out)) {
+    sprintf(
+      "Not shown: n = %s, left out of the fit (erratic at small samples)",
+      paste(format(left_out, big.mark = ",", trim = TRUE), collapse = "; ")
+    )
+  }
+  obs <- obs[!obs$excluded, ]
 
   p <- ggplot2::ggplot(obs, ggplot2::aes(x = .data$n, y = .data$y)) +
     ggplot2::geom_hline(
@@ -389,7 +401,8 @@ plot_learning_curve <- function(
         if (identical(moa, "mean")) "mean" else "20th percentile"
       ),
       title = "Learning curve",
-      subtitle = subtitle
+      subtitle = subtitle,
+      caption = caption
     ) +
     ggplot2::theme_bw()
   if (is.finite(min_n)) {

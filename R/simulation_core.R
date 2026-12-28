@@ -332,7 +332,11 @@ criterion_function <- function(mean_or_assurance, type = 7L) {
 #' observed criterion with the target. The result is "not verified" only when
 #' the observed value is clearly below the target -- more than two bootstrap
 #' standard errors -- so a correct answer, whose true criterion sits at the
-#' target, passes about 97% of the time. `type` is the quantile estimator for
+#' target, passes about 97% of the time. For assurance it is also "not
+#' verified" when 20% or more of the replicates failed, whatever the standard
+#' error: the 20th percentile is then a failed fit. `exceeds_target` is the opposite
+#' warning: the observed value is more than three standard errors above the
+#' target, so `n` is likely larger than needed. `type` is the quantile estimator for
 #' assurance: 8 for the curve engine, which fits that estimator, else 7.
 #' @keywords internal
 #' @noRd
@@ -346,6 +350,7 @@ verify_sample_size <- function(
 ) {
   crit <- criterion_function(mean_or_assurance, type)
   vals <- evaluator$batch(n, reps, "verify")
+  failed <- mean(attr(vals, "failed") %||% FALSE)
   est <- crit(vals)
   se <- with_stream(evaluator$streams, "bootstrap", n, 1L, {
     stats::sd(replicate(200L, crit(sample(vals, length(vals), replace = TRUE))))
@@ -355,7 +360,10 @@ verify_sample_size <- function(
     reps = reps,
     performance = est,
     se = se,
-    verified = is.finite(est) && (est + 2 * se >= target_performance)
+    verified = is.finite(est) &&
+      (est + 2 * se >= target_performance) &&
+      (identical(mean_or_assurance, "mean") || failed < 0.2),
+    exceeds_target = is.finite(est) && isTRUE(est - 3 * se > target_performance)
   )
 }
 

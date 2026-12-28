@@ -589,3 +589,172 @@ test_that("the curve plot's x-axis has labels across narrow ranges", {
     expect_true(all(b >= r[1] & b <= r[2]))
   }
 })
+
+# Calibration of a learner that is erratic below `cliff` and settles just above
+# it, as xgboost does: CSSE around -20 below, a slow rise towards 0 above.
+cliff_curve <- function(cliff = 190) {
+  data_function <- function(n) data.frame(n = n, z = stats::rnorm(1))
+  model_function <- function(d) d
+  attr(model_function, "model") <- "xgboost"
+  metric_function <- function(test_data, fit, model) {
+    slope <- if (fit$n < cliff) {
+      4 + 2 * abs(fit$z)
+    } else {
+      1 - 1 / sqrt(fit$n) + 0.1 * fit$z * (200 / fit$n)^0.25
+    }
+    -(1 - slope)^2
+  }
+  attr(metric_function, "metric") <- "csse"
+  list(
+    data_function = data_function,
+    model_function = model_function,
+    metric_function = metric_function
+  )
+}
+
+test_that("an erratic smallest size is left out only when the curve cannot follow it", {
+  pts <- data.frame(
+    n = c(156, 312, 625, 1250),
+    est = c(-73, -0.024, -0.012, -0.013),
+    se = c(5, 0.5, 0.05, 0.005),
+    own_se = c(20, 0.005, 0.003, 0.002),
+    usable = TRUE,
+    stable = TRUE
+  )
+  fit <- fit_learning_curve(pts$n, pts$est, 1 / pts$se^2, a_max = 0)
+  expect_identical(unstable_size(pts, fit, NA, target = -0.04), 156)
+  # Not when nothing larger meets the target, nor when it meets it itself,
+  # nor with too few points to disagree.
+  expect_null(unstable_size(pts, fit, NA, target = -0.001))
+  expect_null(unstable_size(pts, fit, NA, target = -100))
+  expect_null(unstable_size(pts[1:3, ], fit, NA, target = -0.04))
+  # An ordinary curve keeps every point.
+  n <- c(50, 100, 200, 400, 800)
+  ok <- data.frame(
+    n = n,
+    est = 0.9 - 3 * n^(-0.7),
+    se = 0.01,
+    own_se = 0.01,
+    usable = TRUE,
+    stable = TRUE
+  )
+  f <- fit_learning_curve(ok$n, ok$est, 1 / ok$se^2)
+  expect_null(unstable_size(ok, f, NA, target = 0.85))
+})
+
+test_that("the answer is never placed among sizes left out of the fit", {
+  pts <- data.frame(
+    n = c(156, 200, 312, 625),
+    est = c(-73, -0.02, -0.015, -0.012),
+    usable = TRUE,
+    stable = c(FALSE, TRUE, TRUE, TRUE)
+  )
+  fit <- list(a = -0.01, b = 10, c = 1)
+  crossing <- curve_crossing(fit, -0.09)
+  expect_lt(crossing, 156)
+  expect_identical(stable_crossing(fit, pts, -0.09), 200)
+  # A crossing above them, or with nothing left out, is returned as it is.
+  expect_identical(stable_crossing(fit, pts, -0.03), curve_crossing(fit, -0.03))
+  # Sizes left out because too many replicates failed count too ...
+  pts$stable <- TRUE
+  pts$usable <- c(FALSE, TRUE, TRUE, TRUE)
+  expect_identical(lower_limit(pts, -0.09), 156)
+  expect_identical(stable_crossing(fit, pts, -0.09), 200)
+  # ... but not above every size that meets the target.
+  pts$usable <- c(TRUE, TRUE, TRUE, FALSE)
+  pts$est[4] <- -1
+  expect_identical(lower_limit(pts, -0.09), 0)
+  pts$usable <- TRUE
+  expect_identical(stable_crossing(fit, pts, -0.09), crossing)
+})
+
+test_that("a learner that is erratic at small samples gets the right answer", {
+  # The slope's 20th-percentile distance from 1 is about 0.14 at n = 190, so a
+  # target of 0.2 is met as soon as the learner settles.
+  cc <- cliff_curve()
+  for (seed in 1:4) {
+    r <- run_curve(cc, -0.04, seed = seed, start_n = 156)
+    expect_identical(r$status, "ok")
+    expect_gt(r$min_n, 150)
+    expect_lt(r$min_n, 260)
+    left_out <- r$diagnostics$curve$excluded_n
+    expect_true(156 %in% left_out)
+    expect_gt(r$min_n, max(left_out))
+  }
+  pdf(NULL)
+  on.exit(dev.off(), add = TRUE)
+  p <- plot(r)
+  expect_match(p$labels$caption, "Not shown: n = 156")
+  expect_false(156 %in% p$data$n)
+})
+
+test_that("the answer lies above sizes where the model often fails to fit", {
+  # Below 190 every replicate fails, as when xgboost predicts a constant.
+  cc <- cliff_curve()
+  metric <- cc$metric_function
+  cc$metric_function <- function(test_data, fit, model) {
+    if (fit$n < 190) {
+      stop("constant predictions")
+    }
+    metric(test_data, fit, model)
+  }
+  attr(cc$metric_function, "metric") <- "csse"
+  for (seed in 1:4) {
+    r <- run_curve(cc, -0.04, seed = seed, start_n = 156)
+    expect_identical(r$status, "ok")
+    expect_gte(r$min_n, 190)
+    expect_lt(r$min_n, 260)
+  }
+})
+
+test_that("an answer where many replicates fail is not verified", {
+  sc <- synthetic_curve()
+  metric <- sc$metric_function
+  sc$metric_function <- function(test_data, fit, model) {
+    if (stats::runif(1) < 0.4) {
+      stop("failed")
+    }
+    metric(test_data, fit, model)
+  }
+  attr(sc$metric_function, "metric") <- "auc"
+  set.seed(1)
+  ev <- new_evaluator(
+    sc$data_function,
+    sc$model_function,
+    sc$metric_function,
+    1,
+    0.84
+  )
+  check <- function(type) verify_sample_size(ev, 5000, 0.85, type)
+  expect_false(check("assurance")$verified)
+  expect_true(check("mean")$verified)
+})
+
+test_that("an ordinary search leaves nothing out", {
+  sc <- synthetic_curve()
+  for (seed in 1:3) {
+    r <- run_curve(sc, 0.85, seed = seed, start_n = 20)
+    expect_length(r$diagnostics$curve$excluded_n, 0)
+  }
+  pdf(NULL)
+  on.exit(dev.off(), add = TRUE)
+  expect_null(plot(r)$labels$caption)
+})
+
+test_that("a verification clearly better than the target is reported", {
+  sc <- synthetic_curve()
+  set.seed(1)
+  ev <- new_evaluator(
+    sc$data_function,
+    sc$model_function,
+    sc$metric_function,
+    1,
+    0.5
+  )
+  n <- synthetic_answer(0.85)
+  check <- function(n) verify_sample_size(ev, round(n), 0.85, "assurance")
+  expect_false(check(n)$exceeds_target)
+  expect_true(check(n)$verified)
+  expect_true(check(5 * n)$exceeds_target)
+  expect_false(check(n / 4)$exceeds_target)
+})
