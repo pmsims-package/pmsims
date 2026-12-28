@@ -234,3 +234,51 @@ test_that("ridge generators fit for every outcome type", {
     "cv.glmnet"
   )
 })
+
+test_that("rsf_time_grid keeps event counts at the grid points", {
+  set.seed(1)
+  time <- rexp(2000)
+  event <- rbinom(2000, 1, 0.6)
+  rounded <- rsf_time_grid(time, event)
+  grid <- sort(unique(rounded[event == 1]))
+
+  expect_length(grid, 100)
+  expect_true(all(grid %in% time[event == 1]))
+  expect_identical(
+    vapply(grid, function(g) sum(rounded[event == 1] <= g), 0),
+    vapply(grid, function(g) sum(time[event == 1] <= g), 0)
+  )
+  # Rounded up, except beyond the last event.
+  last <- max(time[event == 1])
+  expect_true(all(rounded[time <= last] >= time[time <= last]))
+  expect_true(all(rounded[time > last] == last))
+})
+
+test_that("rsf_time_grid leaves times alone with few distinct event times", {
+  set.seed(2)
+  time <- rexp(120)
+  event <- rep(c(1, 1, 0), 40)
+  expect_identical(rsf_time_grid(time, event), time)
+  tied <- ceiling(rexp(5000) * 10)
+  expect_identical(rsf_time_grid(tied, rep(1, 5000)), tied)
+})
+
+test_that("survival forests store a bounded number of death times", {
+  skip_if_not_installed("ranger")
+  set.seed(3)
+  n <- 600
+  x <- matrix(rnorm(n * 4), n, dimnames = list(NULL, paste0("x", 1:4)))
+  d <- data.frame(
+    time = rexp(n, exp(x[, 1])),
+    event = rbinom(n, 1, 0.7),
+    x
+  )
+  fit <- default_model_generators("survival", "rf")(d)
+
+  expect_length(fit$unique.death.times, 100)
+  expect_identical(fit$splitrule, "extratrees")
+  # The recalibration map uses the exact times.
+  expect_identical(fit$pmsims_train$time, d$time)
+  risk <- predict_custom(x, fit = fit, model = "rf", type = "lp")
+  expect_gt(stats::cor(risk, x[, 1], method = "spearman"), 0.8)
+})
